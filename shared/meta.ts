@@ -1,4 +1,5 @@
 export const table: Record<string, string> = {
+  account: "bank_accounts",
   model: "iphone_models",
   capacity: "capacities",
   color: "colors",
@@ -40,13 +41,11 @@ export const masters: Record<string, string> = {
   capacity: "Kapasitas",
   color: "Warna",
   type: "Jenis iPhone",
-  grade: "Grade",
   condition: "Kondisi",
-  supplier: "Pemasok",
-  customer: "Pelanggan",
+  supplier: "Supplier",
+  account: "Rekening",
   location: "Lokasi",
   method: "Metode pembayaran",
-  warranty: "Jenis garansi",
   returnReason: "Alasan retur",
   reason: "Alasan koreksi",
 };
@@ -55,13 +54,15 @@ export const today = () =>
   new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
 export const days = (date: string, n: number) =>
   new Date(Date.parse(date) + n * 86400000).toISOString().slice(0, 10);
-export const age = (date: string) =>
-  Math.floor((Date.parse(today()) - Date.parse(date)) / 86400000);
+export const shortIMEI = (v?: string) => v?.slice(-4) || "";
 export const rupiah = (n: number) =>
   "Rp" + Number(n || 0).toLocaleString("id-ID");
 export const states = [
   "Available",
-  "Reserved",
+  "Transit",
+  "Maintenance",
+  "SupplierReturn",
+  "Archived",
   "Sold",
   "Returned",
   "Damaged",
@@ -76,5 +77,6 @@ export const methods = [
   "DP",
   "Pelunasan",
   "Tukar tambah",
+  "Akulaku PayLater",
 ];
 export const permits = ["operations", "reports", "finance"];

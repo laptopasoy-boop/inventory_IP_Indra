@@ -77,23 +77,26 @@ export const name = z.string().trim().min(1).max(120),
     .regex(/^photo-[a-f0-9-]{36}$/)
     .optional();
 export const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
-export const imei = z.string().regex(/^\d{15}$/, "IMEI harus 15 digit");
+export const imei = z
+  .string()
+  .regex(/^(?:\d{4}|\d{15})$/, "Gunakan 4 digit terakhir IMEI");
 export const unitSchema = z.object({
   model: id,
-  capacity: id,
   color: id,
-  type: id,
-  condition: id,
-  grade: id,
-  imei,
-  imei2: imei.nullish(),
-  serial: z.string().trim().min(1).max(80).nullable().optional(),
-  battery: z.number().int().min(0).max(100),
-  cost: money,
-  recommended: money,
-  location: id,
-  warranty: id,
-  accessories: text,
+  capacity: id.nullish(),
+  type: id.nullish(),
+  condition: id.nullish(),
+  imei: imei.nullish(),
+  imei2: z
+    .string()
+    .regex(/^\d{15}$/)
+    .nullish(),
+  serial: z.string().trim().min(1).max(80).nullish(),
+  battery: z.number().int().min(0).max(100).nullish(),
+  cost: money.default(0),
+  recommended: money.default(0),
+  location: id.nullish(),
+  stage: z.enum(["Transit", "Maintenance", "Available"]).optional(),
   note: text,
   photo,
 });
@@ -102,7 +105,9 @@ export const metaSchema = z.object({
   phone: z.string().max(30).default(""),
   address: text,
   note: text,
-  duration: z.number().int().min(0).max(3650).default(0),
+  opening: money.optional(),
+  delay: z.number().int().min(0).max(365).optional(),
+  account: id.nullish(),
   active: z.boolean().default(true),
 });
 export class Tx {
@@ -160,16 +165,9 @@ export class Tx {
   }
   async validateUnit(d: Row) {
     await Promise.all(
-      [
-        "model",
-        "capacity",
-        "color",
-        "type",
-        "grade",
-        "condition",
-        "location",
-        "warranty",
-      ].map((k) => this.active(k, d[k])),
+      ["model", "capacity", "color", "type", "condition", "location"]
+        .filter((k) => d[k])
+        .map((k) => this.active(k, d[k])),
     );
     if (d.photo)
       ensure(await photos(this.env).head(d.photo), "Foto tidak ditemukan");
@@ -224,7 +222,8 @@ export class Tx {
     initial = false,
   ) {
     ensure(
-      day >= unit.date && (!unit.lastDate || day >= unit.lastDate),
+      (!unit.date || day >= unit.date) &&
+        (!unit.lastDate || day >= unit.lastDate),
       "Tanggal lebih awal dari pergerakan unit terakhir.",
     );
     const next = this.put(

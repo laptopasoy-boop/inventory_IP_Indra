@@ -22,32 +22,44 @@ const distinct = (a: string[]) =>
 async function receive(tx: Tx, p: Row) {
   const d = z
     .object({
-      date,
-      supplier: id,
+      date: date.or(z.literal("")).default(""),
+      supplier: id.nullish(),
       note: text,
       items: z.array(unitSchema).min(1).max(50),
     })
     .parse(p);
   const key = uid("in");
-  distinct(d.items.flatMap((x) => (x.imei2 ? [x.imei, x.imei2] : [x.imei])));
-  await tx.active("supplier", d.supplier);
-  const items = d.items.map((item) => ({
-    ...item,
-    id: uid("ip"),
-    supplier: d.supplier,
-    date: d.date,
-    receipt: key,
-  }));
+  distinct(
+    d.items.flatMap((x) =>
+      [x.imei, x.imei2].filter((v): v is string => !!v && v.length === 15),
+    ),
+  );
+  if (d.supplier) await tx.active("supplier", d.supplier);
+  const items = d.items.map(({ stage, ...item }) => {
+    const status = stage || (d.date ? "Available" : "Transit");
+    return {
+      ...item,
+      id: uid("ip"),
+      supplier: d.supplier,
+      date: status === "Transit" ? "" : d.date || today(),
+      receipt: key,
+      status,
+    };
+  });
   const amount = items.reduce((a, i) => a + i.cost, 0);
   tx.put("incoming", key, "Final", {
     ...d,
+    date: items
+      .map((i) => i.date)
+      .sort()
+      .at(-1),
     items,
     amount,
     quantity: items.length,
   });
   for (const item of items) {
     await tx.validateUnit(item);
-    tx.move(item, "Available", key, d.date, {}, d.note, true);
+    tx.move(item, item.status, key, item.date, {}, d.note, true);
     tx.put("received", item.id, "Final", { ...item, unit: item.id });
   }
   return { id: key, amount };
@@ -59,8 +71,11 @@ async function count(tx: Tx, p: Row) {
       date,
       note: text,
       final: z.boolean(),
-      scans: z.array(imei).max(5000),
-      checked: z.array(imei).max(5000).default([]),
+      scans: z.array(z.union([id, imei])).max(5000),
+      checked: z
+        .array(z.union([id, imei]))
+        .max(5000)
+        .default([]),
     })
     .parse(p);
   const old = p.id ? await tx.get("counts", p.id, p.version) : undefined;
@@ -74,7 +89,7 @@ async function count(tx: Tx, p: Row) {
     (
       await tx
         .q(
-          "SELECT id,imei,imei2,model_id AS model FROM inventory_units WHERE location_id=? AND status NOT IN ('Sold','Deleted')",
+          "SELECT id,imei,imei2,model_id AS model FROM inventory_units WHERE location_id=? AND status IN ('Available','Maintenance','Damaged','Under Inspection')",
           data.location,
         )
         .all<Row>()
@@ -84,7 +99,14 @@ async function count(tx: Tx, p: Row) {
     checked = new Set(data.checked),
     lines: Row[] = [];
   for (const u of snapshot) {
-    const found = scans.has(u.imei) || scans.has(u.imei2);
+    for (const code of [u.imei, u.imei2])
+      if (code && scans.has(code))
+        ensure(
+          snapshot.filter((x) => [x.imei, x.imei2].includes(code)).length === 1,
+          "IMEI sama. Pilih unit berdasarkan ID.",
+        );
+    const found = scans.has(u.id) || scans.has(u.imei) || scans.has(u.imei2);
+    scans.delete(u.id);
     ensure(
       !scans.has(u.imei) || !scans.has(u.imei2),
       "Dua IMEI mengacu ke unit yang sama.",
@@ -99,7 +121,7 @@ async function count(tx: Tx, p: Row) {
       actual: found ? 1 : 0,
       status: found
         ? "Sesuai"
-        : data.final || checked.has(u.imei)
+        : data.final || checked.has(u.id) || checked.has(u.imei)
           ? "Kurang"
           : "Belum diperiksa",
     });
@@ -150,6 +172,17 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
           "void",
           "deleteUnit",
           "editReceipt",
+          "editSale",
+          "editWarranty",
+          "cancelPayment",
+          "editPayment",
+          "cancelSupplierReturn",
+          "editReturn",
+          "archiveReturn",
+          "editTrade",
+          "cancelReturn",
+          "cancelClaim",
+          "editClaim",
           "acceptReturn",
           "acceptTrade",
         ].includes(a)),
@@ -169,8 +202,9 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
       old = p.id ? await tx.get(k, key, p.version) : undefined;
     if (a === "settings")
       ensure(key === "shop" && d.active, "Data toko tidak valid.");
-    if (["supplier", "customer"].includes(k))
-      ensure(d.phone.trim(), "Nomor telepon wajib diisi.");
+    if (k === "method" && d.account) await tx.active("account", d.account);
+    if (k === "method" && key === "payment_methods-7")
+      ensure(d.active, "Tukar tambah harus tetap aktif.");
     tx.put(
       k,
       key,
@@ -191,7 +225,7 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
         const u = await tx.get("units", item.id);
         if (u.status === "Deleted") continue;
         ensure(
-          u.status === "Available" && u.version === 1,
+          ["Available", "Transit", "Maintenance"].includes(u.status) && !u.sale,
           "Sudah ada perubahan pada unit. Batalkan operasi terkait terlebih dahulu.",
         );
         tx.move(u, "Deleted", p.id, today(), {}, note);
@@ -213,11 +247,20 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
   }
   if (a === "editUnit" || a === "deleteUnit") {
     const u = await tx.get("units", p.id, p.version);
-    ensure(u.status === "Available", "Unit tidak tersedia.");
+    ensure(
+      [
+        "Available",
+        "Transit",
+        "Maintenance",
+        "Damaged",
+        "Under Inspection",
+      ].includes(u.status),
+      "Unit tidak tersedia.",
+    );
     if (a === "deleteUnit") {
       ensure(
-        u.version === 1 && u.receipt,
-        "Hanya unit baru tanpa pergerakan lanjutan yang bisa dibatalkan.",
+        u.receipt && !u.sale,
+        "Hanya unit penerimaan yang bisa dibatalkan.",
       );
       tx.move(u, "Deleted", p.id, today(), {}, name.parse(p.note));
       const detail = await tx.get("received", u.id);
@@ -238,19 +281,24 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
         r,
       );
     } else {
-      const d = unitSchema.parse(p);
+      const { stage, ...fields } = unitSchema.parse(p);
+      const status = stage || u.status;
+      ensure(
+        !u.trade || fields.cost === u.cost,
+        "Nilai tukar tambah tidak dapat diubah di sini.",
+      );
+      const day =
+        status === "Transit" ? "" : date.parse(p.date || u.date || today());
+      const d = {
+        ...fields,
+        date: day,
+        supplier:
+          p.supplier === undefined
+            ? u.supplier
+            : id.nullish().parse(p.supplier),
+      };
+      if (d.supplier) await tx.active("supplier", d.supplier);
       await tx.validateUnit(d);
-      ensure(
-        d.location === u.location,
-        "Gunakan transfer untuk mengganti lokasi.",
-      );
-      ensure(
-        (u.version === 1 && u.receipt) ||
-          (d.cost === u.cost &&
-            u.imei === d.imei &&
-            (u.imei2 ?? null) === (d.imei2 ?? null)),
-        "Modal dan IMEI setelah pergerakan tidak dapat diubah.",
-      );
       if (u.receipt) {
         const r = await tx.get("incoming", u.receipt),
           detail = await tx.get("received", u.id);
@@ -261,15 +309,27 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
           r.status,
           {
             ...r,
+            date: r.items
+              .map((i: Row) => (i.id === u.id ? d.date : i.date))
+              .sort()
+              .at(-1),
+            supplier: r.items.length === 1 ? d.supplier : r.supplier,
             items: r.items.map((i: Row) =>
-              i.id === u.id ? { ...i, ...d } : i,
+              i.id === u.id ? { ...i, ...d, status } : i,
             ),
             amount: r.amount + d.cost - u.cost,
           },
           r,
         );
       }
-      tx.move(u, u.status, u.id, u.lastDate, d, d.note);
+      tx.move(
+        { ...u, date: day },
+        status,
+        u.id,
+        day >= (u.lastDate || "") ? day : u.lastDate || "",
+        d,
+        d.note,
+      );
     }
     return { id: p.id, amount: a === "deleteUnit" ? -u.cost : 0, note: p.note };
   }
@@ -289,7 +349,9 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
       const u = await tx.get("units", key);
       ensure(
         u.location !== d.destination &&
-          ["Available", "Damaged", "Under Inspection"].includes(u.status),
+          ["Available", "Maintenance", "Damaged", "Under Inspection"].includes(
+            u.status,
+          ),
         "Tujuan sama atau unit sedang terkunci.",
       );
       const ref = uid("tf");
@@ -312,7 +374,12 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
         reason: id,
         note: name,
         photo,
-        target: z.enum(["Available", "Damaged", "Under Inspection"]),
+        target: z.enum([
+          "Available",
+          "Maintenance",
+          "Damaged",
+          "Under Inspection",
+        ]),
       })
       .parse(p);
     const u = await tx.get("units", d.unit);
@@ -320,8 +387,9 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
     if (d.photo)
       ensure(await photos(tx.env).head(d.photo), "Foto tidak ditemukan");
     ensure(
-      ["Available", "Damaged", "Under Inspection"].includes(u.status) &&
-        d.target !== u.status,
+      ["Available", "Maintenance", "Damaged", "Under Inspection"].includes(
+        u.status,
+      ) && d.target !== u.status,
       "Koreksi status tidak diizinkan.",
     );
     const key = uid("adj");
@@ -352,44 +420,6 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
       d,
     );
     return { id: d.id };
-  }
-  if (a === "reserve") {
-    const d = z
-      .object({ unit: id, customer: id, until: z.iso.date(), note: text })
-      .parse(p);
-    const u = await tx.get("units", d.unit);
-    await tx.active("customer", d.customer);
-    ensure(
-      u.status === "Available" && d.until >= today(),
-      "Unit tidak tersedia atau masa berlaku sudah lewat.",
-    );
-    const key = uid("rs");
-    tx.put("reservations", key, "Reserved", {
-      ...d,
-      date: today(),
-      imei: u.imei,
-      model: u.model,
-      location: u.location,
-    });
-    tx.move(u, "Reserved", key, today(), { reservation: key });
-    return { id: key };
-  }
-  if (a === "release") {
-    const r = await tx.get("reservations", p.id, p.version),
-      u = await tx.get("units", r.unit);
-    ensure(
-      r.status === "Reserved" && u.reservation === r.id,
-      "Reservasi sudah selesai.",
-    );
-    tx.put(
-      "reservations",
-      r.id,
-      r.until < today() ? "Expired" : "Cancelled",
-      { ...r, cancelDate: today() },
-      r,
-    );
-    tx.move(u, "Available", r.id, today(), { reservation: null });
-    return { id: r.id };
   }
   return sales(tx, p);
 }

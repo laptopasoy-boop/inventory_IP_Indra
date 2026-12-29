@@ -1,6 +1,6 @@
 # iStore
 
-Aplikasi web pengelolaan iPhone per IMEI untuk satu usaha dengan banyak lokasi. Antarmuka berbahasa Indonesia, nominal integer Rupiah dan tanggal usaha WIB. Proyek ini berdiri sendiri. Gunakan folder `istore` sebagai root di VS Code, Antigravity, GitHub atau konfigurasi build Cloudflare.
+Aplikasi web pengelolaan iPhone per unit untuk satu usaha dengan banyak lokasi. Antarmuka berbahasa Indonesia, nominal integer Rupiah dan tanggal usaha WIB. Proyek ini berdiri sendiri. Gunakan folder `istore` sebagai root di VS Code, Antigravity, GitHub atau konfigurasi build Cloudflare.
 
 ## Menjalankan aplikasi
 
@@ -19,14 +19,14 @@ npm run dev
 
 ## Alur operasional
 
-1. Buka Pengaturan untuk identitas toko. Isi model, kapasitas, warna, tipe, grade, kondisi, garansi, lokasi, pemasok dan pelanggan sebelum transaksi. Instalasi baru hanya menyertakan metode pembayaran, akun awal dan profil toko. Buat akun staf dari Pengguna. Aktifkan izin operasi, laporan atau laba sesuai kebutuhan. Admin yang mengedit akun sendiri perlu masuk ulang.
-2. Di Barang Masuk, pilih pemasok dan tanggal. Gunakan tombol Unit untuk menambah baris atau unduh template CSV. Gunakan nama master yang aktif. Setiap transaksi menerima 1–50 unit. Setiap IMEI harus berupa teks 15 digit. Saat membuka CSV di Excel, gunakan **Data → Dari Teks/CSV** lalu tetapkan kedua kolom IMEI sebagai **Teks** sebelum memuatnya. Kolom harga, modal dan baterai berisi angka tanpa pemisah ribuan.
-3. Cari unit lewat kolom pencarian atas atau Inventory. Klik baris untuk detail, reservasi, penjualan, koreksi atau transfer. Memilih beberapa unit memungkinkan transfer sekaligus. Pemindaian memakai foto kamera saat browser menyediakan BarcodeDetector. Input manual dan pemindai yang bertindak sebagai keyboard tetap bisa digunakan.
-4. POS mengurutkan stok tersedia dari yang paling lama. Pilih pelanggan untuk menyertakan pesanannya. Masukkan unit, harga, potongan, biaya dan pembayaran. Kurangi nominal metode pertama sebelum menambahkan metode kedua. Tanpa pembayaran, invoice berstatus belum dibayar. Alur tukar tambah mencatat nilai unit lama sebagai pembayaran dan menunggu inspeksi.
-5. Buka Barang Keluar → Invoice & pelunasan. Klik invoice untuk melunasi, mencetak, mengunduh PDF, memproses retur atau melakukan reversal. Invoice final dipertahankan. Retur mengurangi nilai invoice dengan nilai bersih unit setelah alokasi diskon dan biaya. Refund tunai disesuaikan dengan uang yang sudah diterima. Barang retur belum dapat dijual sampai inspeksi disetujui.
-6. Buat sesi Stock Opname per lokasi. Tandai unit, masukkan hasil pindai atau simpan draf. Saat finalisasi, unit yang belum ditemukan menjadi kurang. Ajukan Stock Adjustment atas unit terdaftar jika perlu. Petugas pemeriksa tidak langsung mengubah stok. IMEI asing perlu diverifikasi lalu diterima melalui Barang Masuk.
-7. Pusat Laporan menampilkan hasil filter, ringkasan, dan ekspor semua halaman. Laporan saldo tersedia menunjukkan kondisi sekarang. Filter tanggal pada inventory menyaring tanggal masuk, bukan rekonstruksi stok pada tanggal lampau. Laporan penjualan menggunakan tanggal invoice dengan koreksi retur terkini. Laporan pembayaran memakai tanggal pembayaran.
-8. Gunakan tombol perbarui setelah petugas lain membuat transaksi. Data form dengan versi usang ditolak untuk mencegah perubahan saling menimpa.
+1. Lengkapi identitas toko di Pengaturan. Tambahkan rekening bank beserta saldo awal di Rekening & Kas. Atur tujuan dan jeda pencairan pada Metode pembayaran. Kas tunai, kondisi Baru dan Bekas, serta Akulaku PayLater tersedia setelah inisialisasi.
+2. Di Barang Masuk, isi model dan warna. Admin dapat mengetik lalu menambah pilihan baru dari dropdown. Empat digit terakhir IMEI bersifat opsional dan dapat sama pada beberapa HP. Periksa ID unit saat memilih. Tanpa tanggal, status awal OTW. Ketika unit tiba, ubah status dan tanggal melalui Inventory. Jika Siap jual atau Maintenance dipilih tanpa tanggal, aplikasi memakai hari ini dalam WIB.
+3. Buka Point of Sale atau Barang Keluar → Penjualan baru. Isi tanggal jual, nama pelanggan, nomor WhatsApp dan unit. Sesuaikan harga jual dan pilih tanggal berakhir garansi untuk setiap unit yang mendapatkannya. Garansi berlaku hingga akhir tanggal tersebut. Riwayat tetap ada di arsip.
+4. Pada tukar tambah, isi HP lama dan nilainya. Selisih yang dibayar toko mengurangi rekening sumber. Terima HP setelah pemeriksaan di Tukar Tambah. Pilih nilai nol bila tidak ada potongan.
+5. Gunakan Pembayaran untuk mencatat uang yang diterima atau pembiayaan yang disetujui. Jika kurang, lihat Barang Keluar → Sisa tagihan lalu pilih invoice untuk menambah cicilan. Metode +1 berarti dana dihitung masuk sehari setelah tanggal pembayaran. Saldo dihitung dari transaksi yang tercatat, tanpa akses langsung ke bank atau penyedia pembiayaan.
+6. Pilih invoice untuk mencetak, mengunduh atau membuka WhatsApp dengan pesan dan tautan PDF. Periksa nomor sebelum mengirim. Pemegang tautan dapat mengakses PDF selama tujuh hari atau sampai invoice berubah.
+7. Retur pelanggan disimpan di arsip. Admin memilih apakah unit kembali ke inventory, masuk maintenance atau tetap di arsip. Retur supplier mengeluarkan unit dari stok dan mencatat dana kembali pada rekening tujuan.
+8. Pusat Laporan menyediakan filter tanggal awal dan akhir serta PDF dan CSV. Untuk koreksi transaksi, gunakan edit atau pembatalan dari detail. Rekaman audit tetap disimpan. Harga dan rincian unit pada invoice final dikoreksi melalui pembatalan dan input ulang jika belum ada retur atau penerimaan tukar tambah.
 
 ## Dokumen
 

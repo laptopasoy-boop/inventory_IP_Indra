@@ -9,7 +9,7 @@ import {
   Loading,
   Failure,
 } from "./lib";
-import { masters, rupiah } from "../shared/meta";
+import { masters, rupiah, shortIMEI } from "../shared/meta";
 import { labels, reportNames, fields } from "../shared/reports";
 import { Exports } from "./Records";
 function Related({ kind, params }: { kind: string; params: string }) {
@@ -44,7 +44,9 @@ function Related({ kind, params }: { kind: string; params: string }) {
             className="row linkrow"
             onClick={() => open("detail", { kind, record: r })}
           >
-            <span>{format(catalog, "action", r.action || r.imei || r.id)}</span>
+            <span>
+              {format(catalog, "action", r.action || shortIMEI(r.imei) || r.id)}
+            </span>
             <span>{r.date || r.createdAt?.slice(0, 10)}</span>
             <b>
               {r.total != null || r.amount != null
@@ -82,10 +84,9 @@ export default function Detail({
     </Button>
   );
   const master = Object.hasOwn(masters, kind);
-  const unit = ["units", "overview", "aging"].includes(kind),
+  const unit = ["units", "overview"].includes(kind),
     sale = ["sales", "profit", "outgoing"].includes(kind);
-  const salesOpen =
-    kind === "sales" && !["Cancelled", "Refunded"].includes(r.status);
+  const salesOpen = sale && !["Cancelled", "Refunded"].includes(r.status);
   const related: string[][] = unit
     ? [
         ["movements", "unit"],
@@ -98,11 +99,8 @@ export default function Detail({
           ["returns", "sale"],
           ["warranties", "sale"],
         ]
-      : kind === "customer"
-        ? ["sales", "payments", "returns", "warranties", "trades"].map((k) => [
-            k,
-            "customer",
-          ])
+      : kind === "account"
+        ? [["payments", "account"]]
         : kind === "supplier"
           ? [
               ["incoming", "supplier"],
@@ -123,6 +121,17 @@ export default function Detail({
       r[k] !== "" &&
       ![
         "snapshot",
+        "grade",
+        "warranty",
+        "accessories",
+        "imei2",
+        "reservation",
+        "stage",
+        "previousDate",
+        "age",
+        "customer",
+        "duration",
+        "revoked",
         "version",
         "checked",
         "scans",
@@ -144,7 +153,10 @@ export default function Detail({
           {r.status && <Badge value={r.status} />}
         </div>
         <div className="tools">
-          {master && admin && btn("master", "Edit data")}
+          {master &&
+            admin &&
+            kind !== "condition" &&
+            btn("master", "Edit data")}
           {kind === "users" &&
             admin &&
             btn("user", "Edit akun / reset kata sandi")}
@@ -153,22 +165,35 @@ export default function Detail({
               <Button
                 size="sm"
                 variant="primary"
-                onClick={() => go("pos", { q: r.imei })}
+                onClick={() => go("pos", { q: r.id })}
               >
                 Jual unit
               </Button>
-              {btn("reserve", "Reservasi", false, {
-                unit: r.id,
-                id: undefined,
-              })}
-              {admin && btn("editUnit", "Edit unit")}
-              {admin &&
-                r.receipt &&
-                r.version === 1 &&
-                btn("deleteUnit", "Batalkan unit", true)}
             </>
           )}
-          {unit && op && !["Sold", "Reserved"].includes(r.status) && (
+          {unit && admin && r.status !== "Sold" && (
+            <>
+              {btn("editUnit", "Edit unit")}
+              {r.receipt && btn("deleteUnit", "Batalkan unit", true)}
+            </>
+          )}
+          {unit && op && r.status !== "Sold" && (
+            <Button
+              size="sm"
+              onClick={() =>
+                open("supplierReturn", {
+                  unit: r.id,
+                  unitVersion: r.version,
+                  selected: catalog.names[r.model] + " · " + r.id,
+                  supplier: r.supplier,
+                  refund: r.cost,
+                })
+              }
+            >
+              Retur ke supplier
+            </Button>
+          )}
+          {unit && op && !["Sold", "Transit"].includes(r.status) && (
             <>
               <Button
                 size="sm"
@@ -187,17 +212,11 @@ export default function Detail({
               {btn("cancelIn", "Batalkan penerimaan", true)}
             </>
           )}
-          {kind === "outgoing" && (
-            <Button onClick={() => go("sales", { q: r.id })}>
-              Lihat invoice
-            </Button>
-          )}
-          {kind === "sales" && (
-            <Exports kind="sales" filters={{}} invoice={r} />
-          )}
+          {sale && <Exports kind="sales" filters={{}} invoice={r} />}
           {salesOpen && op && (
             <>
-              {r.balance > 0 && btn("payment", "Catat pembayaran")}
+              {admin && btn("editSale", "Edit pelanggan & catatan")}
+              {r.balance > 0 && btn("payment", "Bayar cicilan")}
               {btn("return", "Retur unit")}
               {!r.returned && admin && btn("void", "Batalkan invoice", true)}
             </>
@@ -212,21 +231,52 @@ export default function Detail({
               {btn("approve", "Tolak", true, { accept: false })}
             </>
           )}
-          {kind === "reservations" && r.status === "Reserved" && op && (
+          {kind === "payments" &&
+            admin &&
+            r.sale &&
+            r.amount > 0 &&
+            r.method &&
+            r.method !== "payment_methods-7" &&
+            r.status !== "Cancelled" && (
+              <>
+                {btn("editPayment", "Edit pembayaran")}
+                {btn("cancelPayment", "Batalkan pembayaran", true)}
+              </>
+            )}
+          {kind === "payments" && r.sale && (
+            <Button size="sm" onClick={() => go("outgoing", { q: r.sale })}>
+              Buka invoice
+            </Button>
+          )}
+          {kind === "returns" && admin && r.status !== "Cancelled" && (
             <>
-              <Button
-                size="sm"
-                onClick={() => go("pos", { customer: r.customer, q: r.imei })}
-              >
-                Jual ke pemesan
-              </Button>
-              {btn("release", "Lepas reservasi", true)}
+              {r.direction !== "Supplier" &&
+                r.status !== "Approved" &&
+                btn("acceptReturn", "Tentukan status unit")}
+              {btn("editReturn", "Edit retur")}
+              {r.status !== "Approved" &&
+                btn("cancelReturn", "Batalkan retur", true)}
             </>
           )}
-          {kind === "returns" &&
-            r.status === "Pending" &&
+          {kind === "claims" && admin && r.status !== "Cancelled" && (
+            <>
+              {btn("editClaim", "Edit klaim")}
+              {btn("cancelClaim", "Batalkan klaim", true)}
+            </>
+          )}
+          {kind === "warranties" &&
             admin &&
-            btn("acceptReturn", "Periksa dan setujui")}
+            ["Active", "Expired"].includes(r.status) &&
+            btn("editWarranty", "Edit / cabut garansi")}
+          {kind === "trades" &&
+            r.status === "Under Inspection" &&
+            admin &&
+            btn("editTrade", "Edit HP lama")}
+          {kind === "trades" && (
+            <Button size="sm" onClick={() => go("outgoing", { q: r.sale })}>
+              Buka invoice
+            </Button>
+          )}
           {kind === "trades" &&
             r.status === "Under Inspection" &&
             admin &&
@@ -261,13 +311,21 @@ export default function Detail({
           ))}
         </div>
         {r.items?.map((i: Row) => (
-          <div className="row lineitem" key={i.imei}>
+          <div className="row lineitem" key={i.unit || i.id}>
             <div>
               <b>
                 {i.label || catalog.names[i.model]}{" "}
                 {i.returned ? "· Retur" : ""}
               </b>
-              <small>{[i.imei, i.imei2].filter(Boolean).join(" / ")}</small>
+              <small>
+                {[
+                  shortIMEI(i.imei),
+                  i.unit || i.id,
+                  i.end && !i.returned ? "Garansi s.d. " + i.end : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </small>
             </div>
             <b>{rupiah(i.price ?? i.cost)}</b>
           </div>

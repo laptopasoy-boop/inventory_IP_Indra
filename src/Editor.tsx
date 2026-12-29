@@ -1,5 +1,6 @@
+import { PaymentFields } from "./Checkout";
 import { useState } from "react";
-import { today, rupiah, permits, type Row } from "../shared/meta";
+import { today, rupiah, permits, shortIMEI, type Row } from "../shared/meta";
 import { actions } from "../shared/reports";
 import {
   Button,
@@ -72,7 +73,7 @@ function Lookup({
             <div>
               <b>{catalog.names[r.model] || r.customerName}</b>
               <small>
-                {r.imei || r.id} ·{" "}
+                {shortIMEI(r.imei)} · {r.id} ·{" "}
                 {catalog.names[r.location] ||
                   format(catalog, "status", r.status)}
               </small>
@@ -119,12 +120,22 @@ function Count({ d, patch }: { d: Row; patch: (x: Row) => void }) {
     d.snapshot?.slice((page - 1) * 50, page * 50) || data?.rows || [];
   const total = d.snapshot?.length ?? data?.stats.count ?? 0;
   function scan(value: string) {
-    if (!/^\d{15}$/.test(value)) {
-      fail("IMEI harus 15 digit.");
+    const matches = rows.filter(
+      (x) =>
+        x.id === value ||
+        x.imei === value ||
+        x.imei2 === value ||
+        shortIMEI(x.imei) === value,
+    );
+    if (matches.length > 1) {
+      fail("Ada beberapa unit. Pilih ID yang sesuai.");
       return;
     }
-    const hit = rows.find((i) => i.imei2 === value);
-    patch({ scans: [...new Set([...d.scans, hit?.imei || value])] });
+    if (!matches.length && !/^\d{4}$/.test(value)) {
+      fail("Pilih ID unit atau 4 digit IMEI.");
+      return;
+    }
+    patch({ scans: [...new Set([...d.scans, matches[0]?.id || value])] });
     search("");
     fail("");
   }
@@ -180,36 +191,47 @@ function Count({ d, patch }: { d: Row; patch: (x: Row) => void }) {
           </div>
           <div className="countRows">
             {rows
-              .filter((x) => !q || x.imei.includes(q) || x.imei2?.includes(q))
+              .filter(
+                (x) =>
+                  !q ||
+                  x.id.includes(q) ||
+                  x.imei?.includes(q) ||
+                  x.imei2?.includes(q),
+              )
               .map((x) => {
                 const found =
-                  d.scans.includes(x.imei) || d.scans.includes(x.imei2);
+                  d.scans.includes(x.id) ||
+                  d.scans.includes(x.imei) ||
+                  d.scans.includes(x.imei2);
                 return (
-                  <div className="row" key={x.imei}>
+                  <div className="row" key={x.id}>
                     <div>
                       {catalog.names[x.model]}
-                      <small>{x.imei}</small>
+                      <small>
+                        {shortIMEI(x.imei)} · {x.id}
+                      </small>
                     </div>
                     <div className="tools">
                       <Button
                         size="sm"
                         variant={found ? "primary" : "outline"}
-                        onClick={() => scan(x.imei)}
+                        onClick={() => scan(x.id)}
                       >
                         Ada
                       </Button>
                       <Button
                         size="sm"
                         variant={
-                          !found && d.checked.includes(x.imei)
+                          !found && d.checked.includes(x.id)
                             ? "danger"
                             : "outline"
                         }
                         onClick={() =>
                           patch({
-                            checked: [...new Set([...d.checked, x.imei])],
+                            checked: [...new Set([...d.checked, x.id])],
                             scans: d.scans.filter(
-                              (i: string) => i !== x.imei && i !== x.imei2,
+                              (i: string) =>
+                                i !== x.id && i !== x.imei && i !== x.imei2,
                             ),
                           })
                         }
@@ -264,7 +286,11 @@ export default function Editor({
   const [d, set] = useState<Row>(() => {
     const data: Row = {
       ...r,
-      date: a === "count" && r.date ? r.date : today(),
+      date: ["count", "editPayment", "editUnit", "editSale"].includes(a)
+        ? (r.date ?? today())
+        : a === "receive"
+          ? ""
+          : today(),
       active: r.status !== "Inactive",
       items: r.items || [{}],
       role: r.role || "staff",
@@ -286,9 +312,24 @@ export default function Editor({
       ].includes(a)
     )
       data.note = "";
-    if (a === "payment") data.amount = r.balance;
+    if (a === "payment")
+      Object.assign(data, {
+        amount: r.balance,
+        method: "payment_methods-0",
+        account: "bank_accounts-0",
+        delay: 0,
+      });
+    if (a === "editUnit")
+      data.stage = ["Transit", "Maintenance", "Available"].includes(r.status)
+        ? r.status
+        : "Maintenance";
+    if (a === "editWarranty") data.active = true;
+    if (["supplierReturn", "return"].includes(a))
+      Object.assign(data, { account: "bank_accounts-0", note: "" });
+    if (a === "master" && r.kind === "method") data.delay ??= 0;
     if (a === "acceptTrade") {
       data.cost = r.value;
+      data.stage = "Available";
       data.note = "";
     }
     if (a === "transfer") data.units = r.units || [];
@@ -358,7 +399,14 @@ export default function Editor({
     </label>
   );
   const danger =
-    ["void", "cancelIn", "deleteUnit", "release"].includes(a) ||
+    [
+      "void",
+      "cancelIn",
+      "deleteUnit",
+      "cancelReturn",
+      "cancelPayment",
+      "cancelClaim",
+    ].includes(a) ||
     (a === "approve" && !d.accept);
   const multi = a === "transfer";
   let body;
@@ -368,13 +416,20 @@ export default function Editor({
       body = (
         <>
           {input("name")}
-          {(["customer", "supplier"].includes(d.kind) || a === "settings") && (
+          {(d.kind === "supplier" || a === "settings") && (
             <>
-              {input("phone", "tel", a !== "settings")}
+              {input("phone", "tel", false)}
               {input("address", "text", false, "address", true)}
             </>
           )}
-          {d.kind === "warranty" && input("duration", "number")}
+          {d.kind === "account" &&
+            input("opening", "number", false, "Saldo awal (Rp)")}
+          {d.kind === "method" && (
+            <>
+              {input("delay", "number", false, "Cair setelah (hari)")}
+              {select("account", catalog.options.account, "Rekening default")}
+            </>
+          )}
           {note}
           {a === "master" && active}
         </>
@@ -431,17 +486,17 @@ export default function Editor({
     case "receive":
       body = (
         <>
-          {date}
+          {input("date", "date", false, "Tanggal masuk barang")}
           {select("supplier")}
-          {note}
           <div className="full">
             <Repeater
               items={d.items}
               change={(items) => patch({ items })}
               busy={pending}
-              fail={fail}
+              dated={!!d.date}
             />
           </div>
+          {note}
         </>
       );
       break;
@@ -449,7 +504,12 @@ export default function Editor({
     case "acceptTrade":
       body = (
         <>
-          {a === "acceptTrade" && select("supplier")}
+          {a === "editUnit" ? (
+            input("date", "date", false, "Tanggal masuk barang")
+          ) : (
+            <strong>Inspeksi HP lama</strong>
+          )}
+          {select("supplier")}
           <div className="full">
             <UnitFields
               d={d}
@@ -457,15 +517,13 @@ export default function Editor({
               busy={pending}
               locked={
                 a === "editUnit"
-                  ? [
-                      "location",
-                      ...(d.version > 1 || d.trade
-                        ? ["imei", "imei2", "cost"]
-                        : []),
-                    ]
-                  : ["model", "imei", "cost"]
+                  ? r.trade
+                    ? ["cost"]
+                    : []
+                  : ["model", "cost", ...(r.imei ? ["imei"] : [])]
               }
             />
+            {note}
           </div>
         </>
       );
@@ -481,7 +539,7 @@ export default function Editor({
         </>
       );
       break;
-    case "reserve":
+
     case "transfer":
     case "adjust":
       body = (
@@ -493,7 +551,7 @@ export default function Editor({
                 : d.unit || "Pilih unit"}
             </strong>
             <Lookup
-              filters={a === "reserve" ? { status: "Available" } : { stock: 1 }}
+              filters={{ stock: 1 }}
               selected={multi ? d.units : [d.unit]}
               choose={(u) =>
                 patch(
@@ -508,13 +566,7 @@ export default function Editor({
               }
             />
           </div>
-          {a === "reserve" ? (
-            <>
-              {select("customer")}
-              {input("until", "date")}
-              {note}
-            </>
-          ) : a === "transfer" ? (
+          {a === "transfer" ? (
             <>
               {date}
               {select("destination", catalog.options.location)}
@@ -524,7 +576,7 @@ export default function Editor({
             <>
               {select(
                 "target",
-                ["Available", "Damaged", "Under Inspection"],
+                ["Available", "Maintenance", "Damaged", "Under Inspection"],
                 "Status tujuan",
               )}
               {select("reason")}
@@ -538,6 +590,75 @@ export default function Editor({
               {reason}
             </>
           )}
+        </>
+      );
+      break;
+    case "supplierReturn":
+      body = (
+        <>
+          <div className="full stack">
+            <strong>{d.selected || "Pilih unit untuk dikembalikan"}</strong>
+            <Lookup
+              filters={{ returnable: 1 }}
+              selected={[d.unit]}
+              choose={(u) =>
+                patch({
+                  unit: u.id,
+                  unitVersion: u.version,
+                  selected: catalog.names[u.model] + " · " + u.id,
+                  supplier: u.supplier,
+                  refund: u.cost,
+                })
+              }
+            />
+          </div>
+          {input("date", "date", true, "Tanggal retur")}
+          {select("supplier")}
+          {input("refund", "number", true, "Dana kembali")}
+          {select("account", catalog.options.account, "Rekening penerima")}
+          {reason}
+        </>
+      );
+      break;
+    case "editSale":
+      body = (
+        <>
+          {input("customerName")}
+          {input("phone", "tel")}
+          {note}
+        </>
+      );
+      break;
+    case "editReturn":
+      body = (
+        <>
+          {select("account")}
+          {reason}
+        </>
+      );
+      break;
+    case "editWarranty":
+      body = (
+        <>
+          {input("end", "date")}
+          {active}
+        </>
+      );
+      break;
+    case "editTrade":
+      body = (
+        <>
+          {select("model")}
+          <Field title="IMEI · 4 digit">
+            <input
+              name="imei"
+              pattern="[0-9]{4}"
+              maxLength={4}
+              value={shortIMEI(d.imei)}
+              onChange={(e) => patch({ imei: e.target.value || null })}
+            />
+          </Field>
+          {note}
         </>
       );
       break;
@@ -568,7 +689,12 @@ export default function Editor({
                 .filter((i: Row) => !i.returned)
                 .map((i: Row) => ({
                   id: i.unit,
-                  name: i.label + " · " + i.imei + " · " + rupiah(i.net),
+                  name:
+                    i.label +
+                    " · " +
+                    (shortIMEI(i.imei) || i.unit.slice(-6)) +
+                    " · " +
+                    rupiah(i.net),
                 }))}
               onChange={(unit) =>
                 patch({
@@ -581,7 +707,8 @@ export default function Editor({
               }
             />
           </Field>
-          {select("returnReason")}
+          {input("date", "date", true, "Tanggal retur")}
+          {select("account", catalog.options.account, "Dana keluar dari")}
           {select("condition")}
           {input("refund", "number")}
           {reason}
@@ -589,17 +716,14 @@ export default function Editor({
       );
       break;
     case "payment":
+    case "editPayment":
       body = (
         <>
-          <strong className="full">Sisa {rupiah(r.balance)}</strong>
-          {date}
-          {select(
-            "method",
-            catalog.options.method.filter(
-              (o: Row) => o.id !== "payment_methods-7",
-            ),
+          {a === "payment" && (
+            <strong className="full">Sisa {rupiah(r.balance)}</strong>
           )}
-          {input("amount", "number")}
+          {date}
+          <PaymentFields row={d} change={patch} date={d.date} />
         </>
       );
       break;
@@ -608,7 +732,11 @@ export default function Editor({
         <>
           {select(
             "target",
-            ["Available", "Damaged", "Under Inspection"],
+            [
+              "Available",
+              "Maintenance",
+              { id: "Archived", name: "Simpan di arsip saja" },
+            ],
             "Hasil inspeksi",
           )}
           {reason}
@@ -618,16 +746,9 @@ export default function Editor({
     case "approve":
       body = (
         <p className="full">
-          {d.accept ? "Setujui" : "Tolak"} koreksi {d.imei} dari{" "}
+          {d.accept ? "Setujui" : "Tolak"} koreksi {shortIMEI(d.imei)} dari{" "}
           {format(catalog, "status", d.previous)} menjadi{" "}
           {format(catalog, "status", d.target)}? {d.note}
-        </p>
-      );
-      break;
-    case "release":
-      body = (
-        <p className="full">
-          Lepaskan reservasi {r.id} dan kembalikan unit ke stok tersedia?
         </p>
       );
       break;
@@ -667,6 +788,12 @@ export default function Editor({
             return;
           const data: Row = { ...d, final };
           if (a !== "receive") delete data.items;
+          if (a === "receive" && d.items.some((x: Row) => !x.model || !x.color))
+            return fail("Isi model dan warna setiap unit.");
+          if (a === "supplierReturn" && (!d.unit || !d.supplier))
+            return fail("Pilih unit dan supplier.");
+          if (a === "acceptTrade" && !d.color)
+            return fail("Pilih warna HP lama.");
           save(a, data);
         }}
       >

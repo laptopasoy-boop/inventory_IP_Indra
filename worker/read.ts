@@ -1,12 +1,17 @@
 import { z } from "zod";
-import { table, masters, type Row, today, age } from "../shared/meta";
+import { table, masters, type Row, today } from "../shared/meta";
 import { adminReports, monetary, fields } from "../shared/reports";
 import { ensure, sql, can, decode, audit } from "./store";
 export async function catalog(db: D1Database, u: Row) {
   const keys = Object.keys(masters);
   const all = await db.batch<Row>([
     ...keys.map((k) =>
-      sql(db, "SELECT id,name,status FROM " + table[k] + " ORDER BY name"),
+      sql(
+        db,
+        "SELECT id,name,status,json_extract(data,'$.delay') delay,json_extract(data,'$.account') account FROM " +
+          table[k] +
+          " ORDER BY name",
+      ),
     ),
     sql(db, "SELECT id,json_extract(data,'$.name') AS name FROM users"),
     sql(db, "SELECT * FROM app_settings WHERE id='shop'"),
@@ -22,7 +27,7 @@ export async function catalog(db: D1Database, u: Row) {
 const param = z.string().max(120);
 const paths: Record<string, string> = {
   overview: "units",
-  aging: "units",
+  outgoing: "sales",
   profit: "sales",
   cancelled: "history",
 };
@@ -30,13 +35,17 @@ const keyField = (k: string) => "json_extract(data,'$." + k + "')";
 export async function list(db: D1Database, u: Row, kind: string, f: Row) {
   const k = paths[kind] || kind;
   ensure(
-    Object.hasOwn(table, k) && k !== "settings",
+    Object.hasOwn(table, k) &&
+      !["settings", "grade", "customer", "warranty", "reservations"].includes(
+        k,
+      ),
     "Modul tidak ditemukan",
     404,
   );
   const exportMode = f.export === "csv" || f.export === "pdf";
   ensure(
     (!adminReports.includes(kind) || u.role === "admin") &&
+      (kind !== "account" || can(u, "finance")) &&
       (kind !== "profit" || can(u, "finance")) &&
       (!(exportMode || f.report) || can(u, "reports")),
     "Laporan tidak diizinkan.",
@@ -81,8 +90,22 @@ export async function list(db: D1Database, u: Row, kind: string, f: Row) {
     );
     dateField = "cancel_date";
   }
-  if (k === "units") where("status!='Deleted'");
-  if (["overview", "aging"].includes(kind)) where("status='Available'");
+  if (k === "units")
+    where("status NOT IN ('Deleted','SupplierReturn','Archived','Returned')");
+  if (k === "returns" && f.direction)
+    where(
+      "coalesce(json_extract(data,'$.direction'),'Customer')=?",
+      param.parse(f.direction),
+    );
+  if (k === "warranties" && f.archive)
+    where("status!='Active' OR json_extract(data,'$.end')<?", today());
+  if (k === "sales" && f.due)
+    where(
+      "status IN ('Unpaid','Partial') AND json_extract(data,'$.balance')>0",
+    );
+  if (k === "payments" && f.pending)
+    where("status='Paid' AND json_extract(data,'$.settles')>?", today());
+  if (kind === "overview") where("status='Available'");
   if (kind === "profit") where("status!='Cancelled'");
   if (f.from) where(dateField + ">=?", z.iso.date().parse(f.from));
   if (f.to) where(dateField + "<=?", z.iso.date().parse(f.to));
@@ -112,6 +135,12 @@ export async function list(db: D1Database, u: Row, kind: string, f: Row) {
         today(),
         param.parse(f.status),
       );
+    else if (k === "payments")
+      where(
+        "CASE WHEN status='Paid' AND json_extract(data,'$.settles')>? THEN 'Scheduled' ELSE status END=?",
+        today(),
+        param.parse(f.status),
+      );
     else if (k !== "audit") where("status=?", param.parse(f.status));
   }
   if (f.staff) where("created_by=?", param.parse(f.staff));
@@ -122,7 +151,8 @@ export async function list(db: D1Database, u: Row, kind: string, f: Row) {
       "supplier",
       "location",
       "type",
-      "customer",
+      "account",
+      "method",
       "sale",
       "session",
       "unit",
@@ -171,33 +201,19 @@ export async function list(db: D1Database, u: Row, kind: string, f: Row) {
           value,
         );
     }
-  if (f.selectable && k === "units")
+  if (f.selectable && k === "units") where("status='Available'");
+  if (f.stock && k === "units")
+    where("status IN ('Available','Maintenance','Damaged','Under Inspection')");
+  if (f.returnable && k === "units")
     where(
-      "(status='Available' OR (status='Reserved' AND id IN (SELECT unit_id FROM reservations WHERE status='Reserved' AND customer_id=? AND json_extract(data,'$.until')>=?)))",
-      param.parse(f.selectable),
-      today(),
+      "status IN ('Available','Maintenance','Damaged','Under Inspection','Transit')",
     );
-  if (f.stock && k === "units") where("status NOT IN ('Sold','Deleted')");
   const filter =
     " FROM " +
     source +
     (clauses.length ? " WHERE " + clauses.join(" AND ") : "");
-  const sortFields: Record<string, string> = {
-    date: dateField,
-    createdAt: "created_at",
-    id: "id",
-    status: "status",
-    age: dateField,
-    createdBy: "created_by",
-  };
-  if (k !== "audit")
-    for (const field of fields(kind))
-      if (!Object.hasOwn(sortFields, field))
-        sortFields[field] = keyField(field);
-  const order = Object.hasOwn(sortFields, f.sort)
-    ? sortFields[f.sort]
-    : "created_at";
-  const asc = (f.dir === "asc") !== (f.sort === "age");
+  const order = dateField;
+  const asc = f.dir === "asc";
   const sums = fields(kind).filter(
     (v) => monetary.includes(v) && !(v === "profit" && !can(u, "finance")),
   );
@@ -210,7 +226,7 @@ export async function list(db: D1Database, u: Row, kind: string, f: Row) {
         v,
     )
     .join("");
-  const [meta, rows] = await db.batch<Row>([
+  const [meta, rows, balances] = await db.batch<Row>([
     sql(
       db,
       "SELECT count(*) AS count,(SELECT max(id) FROM audit_logs WHERE action NOT IN ('export','login','logout','login_failed')) AS revision" +
@@ -226,11 +242,21 @@ export async function list(db: D1Database, u: Row, kind: string, f: Row) {
         " ORDER BY " +
         order +
         (asc ? " ASC" : " DESC") +
-        ",id DESC LIMIT ? OFFSET ?",
+        ",created_at DESC,id DESC LIMIT ? OFFSET ?",
       ...args,
       size,
       (page - 1) * size,
     ),
+    ...(k === "account"
+      ? [
+          sql(
+            db,
+            `SELECT json_extract(data,'$.account') account, sum(CASE WHEN json_extract(data,'$.settles')>? THEN 0 ELSE json_extract(data,'$.amount') END) amount,sum(CASE WHEN json_extract(data,'$.settles')>? THEN json_extract(data,'$.amount') ELSE 0 END) pending FROM payments WHERE status!='Cancelled' GROUP BY 1`,
+            today(),
+            today(),
+          ),
+        ]
+      : []),
   ]);
   const result = rows.results.map((r: Row) => {
     if (k === "audit")
@@ -245,7 +271,14 @@ export async function list(db: D1Database, u: Row, kind: string, f: Row) {
         after: JSON.parse(r.after_data),
       };
     const data = decode(r);
-    if (k === "units") data.age = age(data.date);
+    if (k === "account") {
+      const b = balances.results.find((x) => x.account === data.id);
+      data.bankBalance = (b?.amount || 0) + (data.opening || 0);
+      data.pending = b?.pending || 0;
+    }
+    if (k === "payments" && data.status === "Paid" && data.settles > today())
+      data.status = "Scheduled";
+    if (k === "returns") data.direction ??= "Customer";
     if (kind === "cancelled")
       Object.assign(data, { cancelDate: r.cancel_date, id: data.ref });
     if (k === "warranties" && data.status === "Active" && data.end < today())
@@ -275,10 +308,10 @@ export async function dashboard(db: D1Database, u: Row, f: Row) {
         "SELECT business_date date,count(*) n FROM stock_in_details WHERE status='Final' AND business_date BETWEEN ? AND ? GROUP BY business_date",
       ),
       q(
-        "SELECT business_date date,sum(json_extract(data,'$.total')) total,sum(json_extract(data,'$.profit')) profit,sum(json_extract(data,'$.quantity')) n FROM sales WHERE status!='Cancelled' AND business_date BETWEEN ? AND ? GROUP BY business_date",
+        "SELECT business_date date,sum(json_extract(data,'$.total')) total,sum(json_extract(data,'$.profit')) profit,sum(json_extract(data,'$.quantity')-coalesce(json_extract(data,'$.returned'),0)) n FROM sales WHERE status!='Cancelled' AND business_date BETWEEN ? AND ? GROUP BY business_date",
       ),
       q(
-        "SELECT business_date date,count(*) n FROM returns WHERE business_date BETWEEN ? AND ? GROUP BY business_date",
+        "SELECT business_date date,count(*) n FROM returns WHERE status!='Cancelled' AND business_date BETWEEN ? AND ? GROUP BY business_date",
       ),
       q(
         "SELECT json_extract(data,'$.model') model,count(*) n FROM sale_details WHERE status='Sold' AND business_date BETWEEN ? AND ? GROUP BY model ORDER BY n DESC",

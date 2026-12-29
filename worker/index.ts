@@ -6,8 +6,33 @@ import { session, login, logout, digest, token, type App } from "./auth";
 import { ensure, Problem, sql, audit, Tx, can, json, type Env } from "./store";
 import { list, catalog, dashboard } from "./read";
 import { command } from "./inventory";
-import { today, type Row } from "../shared/meta";
+import { type Row } from "../shared/meta";
 const app = new Hono<App>().basePath("/api");
+app.get("/invoice/:token", async (c) => {
+  const token = z.uuid().parse(c.req.param("token"));
+  const row = await sql(
+    c.env.DB,
+    "SELECT l.pdf,l.sale_id FROM invoice_links l JOIN sales s ON s.id=l.sale_id AND s.version=l.sale_version WHERE l.token_hash=? AND l.expires>? AND s.status!='Cancelled'",
+    digest(token),
+    Date.now(),
+  ).first<Row>();
+  if (!row)
+    return c.text(
+      "Tautan sudah tidak aktif. Minta invoice terbaru ke toko.",
+      404,
+    );
+  return new Response(new Uint8Array(row.pdf), {
+    headers: {
+      "content-type": "application/pdf",
+      "content-disposition": 'attachment; filename="' + row.sale_id + '.pdf"',
+      "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "content-security-policy": "sandbox",
+      "x-robots-tag": "noindex",
+    },
+  });
+});
 app.onError((e, c) => {
   if (e instanceof Problem)
     return c.json({ error: e.message }, e.status as 400);
@@ -88,7 +113,7 @@ app.get("/search", async (c) => {
       "SELECT id,json_extract(data,'$.customerName') name FROM sales WHERE instr(lower(id||data),lower(?)) ORDER BY created_at DESC LIMIT 3",
       term,
     ),
-    ...["customers", "suppliers"].map((t) =>
+    ...["suppliers"].map((t) =>
       sql(
         db,
         "SELECT id,name FROM " +
@@ -102,7 +127,7 @@ app.get("/search", async (c) => {
     matches: data.flatMap((v, i) =>
       v.results.map((r) => ({
         ...r,
-        kind: ["units", "sales", "customer", "supplier"][i],
+        kind: ["units", "sales", "supplier"][i],
       })),
     ),
   });
@@ -175,6 +200,34 @@ app.post("/command", async (c) => {
     throw error;
   }
 });
+app.post("/invoice-link/:id", async (c) => {
+  const u = c.get("user");
+  ensure(can(u, "operations"), "Akses ditolak.", 403);
+  const id = c.req.param("id"),
+    version = z.coerce.number().int().positive().parse(c.req.query("version"));
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
+  ensure(
+    bytes.length < 1500000 &&
+      new TextDecoder().decode(bytes.slice(0, 5)) === "%PDF-",
+    "PDF tidak valid atau terlalu besar.",
+  );
+  const key = crypto.randomUUID(),
+    expires = Date.now() + 7 * 86400000;
+  const result = await c.env.DB.batch([
+    sql(
+      c.env.DB,
+      "INSERT INTO invoice_links(token_hash,sale_id,sale_version,expires,pdf) SELECT ?,id,version,?,? FROM sales WHERE id=? AND version=? AND status!='Cancelled'",
+      digest(key),
+      expires,
+      bytes,
+      id,
+      version,
+    ),
+    audit(c.env.DB, u.id, "sales", "share", id),
+  ]);
+  ensure(result[0].meta.changes, "Invoice berubah. Muat ulang dahulu.", 409);
+  return c.json({ path: "/api/invoice/" + key });
+});
 app.post("/invoice-export", async (c) => {
   const { id, mode } = z
     .object({ id: z.string().max(64), mode: z.enum(["print", "pdf"]) })
@@ -230,24 +283,10 @@ app.notFound((c) => c.json({ error: "Rute tidak ditemukan." }, 404));
 export default {
   fetch: app.fetch,
   async scheduled(_event: ScheduledController, env: Env) {
-    const rows = await sql(
+    await sql(
       env.DB,
-      "SELECT id,version FROM reservations WHERE status='Reserved' AND json_extract(data,'$.until')<? LIMIT 100",
-      today(),
-    ).all<Row>();
-    const admin = await sql(
-      env.DB,
-      "SELECT id,version,role FROM users WHERE role='admin' AND status='Active' LIMIT 1",
-    ).first<Row>();
-    if (!admin) return;
-    for (const p of rows.results) {
-      const tx = new Tx(env, admin, "release");
-      try {
-        const result = await command(tx, p);
-        await tx.commit(crypto.randomUUID(), "scheduled", result);
-      } catch (e) {
-        console.error("Reservation failed", p.id);
-      }
-    }
+      "DELETE FROM invoice_links WHERE expires<=?",
+      Date.now(),
+    ).run();
   },
 };

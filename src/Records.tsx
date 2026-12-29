@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
-  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
   FileDown,
   ChevronLeft,
   ChevronRight,
@@ -11,7 +12,14 @@ import {
   ArrowRightLeft,
 } from "lucide-react";
 import { masters, states, type Row } from "../shared/meta";
-import { fields, labels, monetary, reportNames } from "../shared/reports";
+import {
+  fields,
+  labels,
+  monetary,
+  reportNames,
+  reports,
+  dateLabel,
+} from "../shared/reports";
 import {
   useStore,
   Button,
@@ -36,7 +44,6 @@ const add: Record<string, [string, string]> = {
   counts: ["count", "Sesi opname"],
   adjustments: ["adjust", "Ajukan koreksi"],
   transfers: ["transfer", "Transfer unit"],
-  reservations: ["reserve", "Reservasi baru"],
   returns: ["pickReturn", "Retur baru"],
   trades: ["pos", "Tukar tambah"],
   users: ["user", "Tambah pengguna"],
@@ -44,21 +51,19 @@ const add: Record<string, [string, string]> = {
 const scopes: Record<string, string> = {
   units: "location supplier model type",
   overview: "location supplier model type",
-  aging: "location supplier model type",
   incoming: "supplier model location type",
-  outgoing: "location supplier model type customer",
-  sales: "location supplier model type customer",
-  profit: "location supplier model type customer",
-  payments: "customer",
+  outgoing: "location supplier model type",
+  sales: "location supplier model type",
+  profit: "location supplier model type",
+  payments: "account method",
   counts: "location",
   lines: "location model",
   adjustments: "location model",
   transfers: "location model",
-  reservations: "location model customer",
-  returns: "location model customer",
-  warranties: "location model customer",
-  trades: "model customer",
-  claims: "customer",
+  returns: "location model",
+  warranties: "location model",
+  trades: "model",
+  claims: "",
   movements: "location model",
 };
 const statusMap: Record<string, string[]> = {
@@ -66,13 +71,12 @@ const statusMap: Record<string, string[]> = {
   counts: ["Draft", "Final"],
   lines: ["Belum diperiksa", "Sesuai", "Kurang", "Lebih"],
   adjustments: ["Pending", "Approved", "Rejected"],
-  reservations: ["Reserved", "Cancelled", "Fulfilled", "Expired"],
-  returns: ["Pending", "Approved"],
+  returns: ["Pending", "Approved", "Archived", "Cancelled"],
   warranties: ["Active", "Expired", "Cancelled"],
   trades: ["Under Inspection", "Approved", "Cancelled"],
   sales: ["Paid", "Unpaid", "Partial", "Refunded", "Cancelled"],
-  payments: ["Paid", "Refunded", "Cancelled"],
-  outgoing: ["Final", "Cancelled"],
+  payments: ["Paid", "Scheduled", "Refunded", "Cancelled"],
+  outgoing: ["Paid", "Unpaid", "Partial", "Refunded", "Cancelled"],
   incoming: ["Final", "Cancelled"],
 };
 export function Exports({
@@ -100,6 +104,19 @@ export function Exports({
   if (!invoice && !can("reports")) return null;
   return (
     <>
+      {invoice &&
+        invoice.status !== "Cancelled" &&
+        invoice.phone &&
+        can("operations") && (
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            onClick={() => download("wa")}
+          >
+            Kirim invoice ke WhatsApp
+          </Button>
+        )}
       {(invoice ? ["pdf", "print"] : ["pdf", "csv"]).map((t) => (
         <Button key={t} disabled={busy} size="sm" onClick={() => download(t)}>
           <FileDown />
@@ -123,12 +140,18 @@ export default function Records({
   embedded?: boolean;
 }) {
   const { catalog, can, open, go } = useStore();
+  const defaults: Row = {
+    ...(kind === "warranties" && !report && !embedded && !params.archive
+      ? { status: "Active" }
+      : {}),
+    ...params,
+    sort: "date",
+    dir: params.dir || "desc",
+    report: report ? "1" : "",
+    page: 1,
+  };
   const [f, set] = useState<Row>({
-      ...params,
-      report: report ? "1" : "",
-      sort: params.sort || "createdAt",
-      dir: params.dir || "desc",
-      page: 1,
+      ...defaults,
     }),
     [q, search] = useState(params.q || ""),
     [advanced, toggle] = useState(report),
@@ -158,20 +181,66 @@ export default function Records({
   );
   const columns = report
     ? fieldsShown
-    : fieldsShown.slice(0, kind === "units" ? 9 : 8);
+    : fieldsShown.slice(0, kind === "units" ? 9 : kind === "returns" ? 9 : 8);
   const multi = !report && kind === "units" && can("operations");
   const nominal = fieldsShown.filter(
     (k) => monetary.includes(k) && stats[k] !== undefined,
   );
   const related = { ...filters, kind, report: undefined };
-  const label = reportNames[kind] || kind;
+  const label =
+    report && reports[kind] ? reports[kind] : reportNames[kind] || kind;
+  const links: Record<string, string> = [
+    "units",
+    "overview",
+    "counts",
+    "adjustments",
+    "transfers",
+    "lines",
+  ].includes(kind)
+    ? {
+        units: "Semua unit",
+        overview: "Ringkasan",
+        counts: "Opname",
+        adjustments: "Koreksi",
+        transfers: "Transfer",
+      }
+    : ["payments", "account", "method"].includes(kind)
+      ? {
+          account: "Rekening & kas",
+          payments: "Mutasi",
+          method: "Metode pembayaran",
+        }
+      : {};
+  const tab = (k: string, v: string, params: Row = {}, on = k === kind) => (
+    <Button
+      key={v}
+      variant={on ? "primary" : "outline"}
+      size="sm"
+      onClick={() => go(k, params)}
+    >
+      {v}
+    </Button>
+  );
+  const sortable = [
+    "units",
+    "incoming",
+    "outgoing",
+    "sales",
+    "sold",
+    "received",
+    "shipped",
+    "overview",
+    "profit",
+  ].includes(kind);
   const title = master
     ? "Master Data"
     : kind === "units" && !report
       ? "Inventory"
       : label;
   const chooseStatus = (r: Row) =>
-    ["Available", "Damaged", "Under Inspection"].includes(r.status);
+    ["Available", "Maintenance", "Damaged", "Under Inspection"].includes(
+      r.status,
+    );
   const all = rows.filter(chooseStatus).map((r) => r.id);
   return (
     <>
@@ -191,60 +260,114 @@ export default function Records({
                   " — " +
                   (f.to || "Sekarang")
                 : kind === "units"
-                  ? "Kelola setiap unit berdasarkan IMEI."
+                  ? "Status, harga katalog dan tanggal masuk per unit."
                   : master
                     ? "Pilihan untuk transaksi dan inventory."
-                    : "Kelola dan telusuri data toko."}
+                    : "Lihat rincian dan tindakan dengan memilih baris."}
             </p>
           </div>
           <div className="tools">
-            {!report && can("reports") && (
-              <Button onClick={() => go("reports", related)}>
-                <FileText />
-                Laporan
-              </Button>
-            )}
-            {!report && create && can("operations") && (
-              <Button
-                variant="primary"
-                onClick={() =>
-                  create[0] === "pos" ? go("pos") : open(create[0], { kind })
-                }
-              >
-                <Plus />
-                {create[1]}
-              </Button>
-            )}
+            {!report &&
+              can("reports") &&
+              reports[kind === "outgoing" ? "sales" : kind] && (
+                <Button
+                  onClick={() =>
+                    go("reports", {
+                      ...related,
+                      kind: kind === "outgoing" ? "sales" : kind,
+                    })
+                  }
+                >
+                  <FileText />
+                  Laporan
+                </Button>
+              )}
+            {!report &&
+              create &&
+              (can("operations") || isMaster) &&
+              kind !== "condition" && (
+                <Button
+                  variant="primary"
+                  onClick={() =>
+                    create[0] === "pos"
+                      ? go("pos")
+                      : open(
+                          kind === "returns" && f.direction === "Supplier"
+                            ? "supplierReturn"
+                            : create[0],
+                          { kind },
+                        )
+                  }
+                >
+                  <Plus />
+                  {kind === "returns" && f.direction === "Supplier"
+                    ? "Retur ke supplier"
+                    : create[1]}
+                </Button>
+              )}
             {report && data && <Exports kind={kind} filters={filters} />}
           </div>
         </div>
       )}
       {master && (
         <div className="mastertabs">
-          {Object.entries(masters).map(([k, v]) => (
-            <Button
-              key={k}
-              size="sm"
-              variant={k === kind ? "primary" : "outline"}
-              onClick={() => go("master", { kind: k })}
-            >
-              {v}
-            </Button>
-          ))}
+          {Object.entries(masters)
+            .filter(([k]) => k !== "account" || can("finance"))
+            .map(([k, v]) => (
+              <Button
+                key={k}
+                size="sm"
+                variant={k === kind ? "primary" : "outline"}
+                onClick={() => go("master", { kind: k })}
+              >
+                {v}
+              </Button>
+            ))}
         </div>
       )}
       {!report && !embedded && (
         <div className="tools shortcuts">
+          {!master &&
+            Object.entries(links)
+              .filter(([k]) => k !== "account" || can("finance"))
+              .map(([k, v]) => tab(k, v))}
+          {kind === "returns" && (
+            <>
+              {tab(
+                "returns",
+                "Dari pelanggan",
+                { direction: "Customer" },
+                f.direction === "Customer",
+              )}
+              {tab(
+                "returns",
+                "Ke supplier",
+                { direction: "Supplier" },
+                f.direction === "Supplier",
+              )}
+              {tab("returns", "Arsip semua retur", {}, !f.direction)}
+            </>
+          )}
+          {kind === "warranties" && (
+            <>
+              {tab("warranties", "Masih aktif", {}, !f.archive)}
+              {tab("warranties", "Arsip garansi", { archive: 1 }, !!f.archive)}
+            </>
+          )}
+          {kind === "payments" &&
+            tab("payments", "Menunggu cair", { pending: 1 }, !!f.pending)}
           {kind === "history" &&
             ["sales", "payments", "movements", "cancelled"].map((k) => (
               <Button key={k} size="sm" onClick={() => go(k)}>
                 {reportNames[k]}
               </Button>
             ))}
-          {kind === "outgoing" && (
-            <Button size="sm" onClick={() => go("sales")}>
-              Invoice & pelunasan
-            </Button>
+          {["outgoing", "sales"].includes(kind) && (
+            <>
+              {tab("outgoing", "Semua invoice", {}, !f.due)}
+              {tab("outgoing", "Sisa tagihan", { due: 1 }, !!f.due)}
+              {tab("payments", "Pembayaran")}
+            </>
           )}
           {kind === "counts" && (
             <Button size="sm" onClick={() => go("lines")}>
@@ -258,6 +381,13 @@ export default function Records({
           )}
         </div>
       )}
+      {!embedded && !report && kind === "account" && (
+        <p className="financeNote">
+          Saldo catatan toko meliputi saldo awal, dana yang sudah cair, dan
+          refund. Pencairan dihitung otomatis berdasarkan tanggal WIB. Tidak
+          tersambung langsung ke bank.
+        </p>
+      )}
       <section className="panel records">
         <div className="tools filters">
           <SearchBox
@@ -270,7 +400,23 @@ export default function Records({
               kind === "units" ? "Cari IMEI, model, nomor seri…" : "Cari data…"
             }
           />
-          {!embedded && <Range value={f} change={update} />}
+          {report ? (
+            <div className="datePair">
+              {["from", "to"].map((k) => (
+                <label key={k}>
+                  {k === "from" ? "Dari tanggal" : "Sampai tanggal"}
+                  <input
+                    name={k}
+                    type="date"
+                    value={f[k] || ""}
+                    onChange={(e) => update({ [k]: e.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
+          ) : (
+            !embedded && !isMaster && <Range value={f} change={update} />
+          )}
           <Button onClick={() => toggle(!advanced)}>
             <SlidersHorizontal />
             Filter
@@ -321,7 +467,7 @@ export default function Records({
             <Button
               variant="ghost"
               onClick={() => {
-                set({ page: 1, report: report ? "1" : "" });
+                set({ ...defaults, q: "" });
                 search("");
                 select([]);
               }}
@@ -342,20 +488,22 @@ export default function Records({
             </Button>
           </div>
         )}
-        {report && data && (
-          <div className="summary">
-            <div>
-              <small>Jumlah data</small>
-              <b>{stats.count}</b>
-            </div>
-            {nominal.map((k) => (
-              <div key={k}>
-                <small>{labels[k]}</small>
-                <b>{format(catalog, k, stats[k])}</b>
+        {(report ||
+          (!embedded && ["sales", "outgoing", "payments"].includes(kind))) &&
+          data && (
+            <div className="summary">
+              <div>
+                <small>Jumlah data</small>
+                <b>{stats.count}</b>
               </div>
-            ))}
-          </div>
-        )}
+              {nominal.map((k) => (
+                <div key={k}>
+                  <small>{labels[k]}</small>
+                  <b>{format(catalog, k, stats[k])}</b>
+                </div>
+              ))}
+            </div>
+          )}
         {error ? (
           <Failure error={error} retry={retry} />
         ) : !data ? (
@@ -393,18 +541,26 @@ export default function Records({
                   )}
                   {columns.map((k) => (
                     <th key={k}>
-                      <button
-                        onClick={() =>
-                          update({
-                            sort: k,
-                            dir:
-                              f.sort === k && f.dir === "asc" ? "desc" : "asc",
-                          })
-                        }
-                      >
-                        {labels[k] || k}
-                        <ArrowUpDown className={f.sort === k ? "sorted" : ""} />
-                      </button>
+                      {k === "date" && sortable ? (
+                        <button
+                          aria-label={"Urutkan " + dateLabel(kind)}
+                          onClick={() =>
+                            update({
+                              sort: "date",
+                              dir: f.dir === "asc" ? "desc" : "asc",
+                            })
+                          }
+                        >
+                          {dateLabel(kind)}
+                          {f.dir === "asc" ? (
+                            <ArrowUp className="sorted" />
+                          ) : (
+                            <ArrowDown className="sorted" />
+                          )}
+                        </button>
+                      ) : (
+                        labels[k] || k
+                      )}
                     </th>
                   ))}
                   <th />
@@ -420,7 +576,7 @@ export default function Records({
                       <td onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
-                          aria-label={"Pilih " + r.imei}
+                          aria-label={"Pilih " + r.id}
                           disabled={!chooseStatus(r)}
                           checked={bulk.includes(r.id)}
                           onChange={(e) =>

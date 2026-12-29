@@ -1,83 +1,117 @@
-import { useRef, useState } from "react";
-import { Button, Field, Photo, Choose, useStore, type Row } from "./lib";
-import { labels } from "../shared/reports";
-import { Plus, Trash2, Download, FileUp } from "lucide-react";
-export const unitFields = [
-  "model",
-  "capacity",
-  "color",
-  "type",
-  "grade",
-  "condition",
-  "imei",
-  "imei2",
-  "serial",
-  "battery",
-  "cost",
-  "recommended",
-  "location",
-  "warranty",
-  "accessories",
-  "note",
-];
-const numeric = ["cost", "recommended", "battery"];
+import { type Row, shortIMEI } from "../shared/meta";
+import { Choose, Field, Button, Photo, useStore } from "./lib";
+import { Plus, Trash2, Smartphone } from "lucide-react";
 export function UnitFields({
   d,
   onChange,
   busy,
   locked = [],
+  dated = true,
 }: {
   d: Row;
-  onChange: (data: Row) => void;
+  onChange: (r: Row) => void;
   busy: (n: number) => void;
   locked?: string[];
+  dated?: boolean;
 }) {
   const { catalog } = useStore();
+  const set = (k: string, v: unknown) => onChange({ ...d, [k]: v });
+  const choice = (k: string, title: string, required = false) => (
+    <Field title={title}>
+      <Choose
+        options={catalog.options[k]}
+        value={d[k]}
+        placeholder={"Pilih " + title.toLowerCase().replace(" *", "")}
+        clear={!required}
+        disabled={locked.includes(k)}
+        onChange={(v) => set(k, v || null)}
+      />
+    </Field>
+  );
+  const amount = (k: string) => (
+    <Field title={k}>
+      <input
+        type="number"
+        min={0}
+        name={k}
+        disabled={locked.includes(k)}
+        value={d[k] ?? ""}
+        placeholder="Rp 0"
+        onChange={(e) => set(k, e.target.valueAsNumber || 0)}
+      />
+    </Field>
+  );
   return (
-    <div className="formgrid">
-      {unitFields.map((k) => (
-        <Field key={k} title={k}>
-          {catalog.options[k] ? (
-            <Choose
-              disabled={locked.includes(k)}
-              options={catalog.options[k]}
-              value={d[k]}
-              onChange={(v) => onChange({ ...d, [k]: v })}
-            />
-          ) : (
-            <input
-              disabled={locked.includes(k)}
-              type={numeric.includes(k) ? "number" : "text"}
-              min={0}
-              max={k === "battery" ? 100 : undefined}
-              inputMode={k.startsWith("imei") ? "numeric" : undefined}
-              pattern={k.startsWith("imei") ? "[0-9]{15}" : undefined}
-              placeholder={k.startsWith("imei") ? "15 digit" : ""}
-              name={k}
-              required={!["imei2", "serial", "accessories", "note"].includes(k)}
-              value={d[k] ?? ""}
-              onChange={(e) =>
-                onChange({
-                  ...d,
-                  [k]: numeric.includes(k)
-                    ? e.target.value === ""
-                      ? undefined
-                      : e.target.valueAsNumber
-                    : e.target.value ||
-                      (["imei2", "serial"].includes(k) ? null : ""),
-                })
-              }
-            />
-          )}
-        </Field>
-      ))}
-      <Field title="photo" full>
-        <Photo
-          value={d.photo}
-          busy={busy}
-          change={(photo) => onChange({ ...d, photo })}
+    <div className="unitGrid">
+      {choice("model", "Model *", true)}
+      {choice("color", "Warna *", true)}
+      <Field title="Status unit">
+        <Choose
+          options={["Transit", "Maintenance", "Available"]}
+          value={d.stage || (dated ? "Available" : "Transit")}
+          onChange={(v) => set("stage", v)}
         />
       </Field>
+      <Field title="IMEI · 4 digit terakhir">
+        <input
+          name="imei"
+          placeholder="0000"
+          inputMode="numeric"
+          pattern="[0-9]{4}"
+          maxLength={4}
+          disabled={locked.includes("imei")}
+          value={shortIMEI(d.imei)}
+          onChange={(e) =>
+            set("imei", e.target.value.replace(/\D/g, "").slice(0, 4) || null)
+          }
+        />
+      </Field>
+      {choice("capacity", "Kapasitas")}
+      {choice("condition", "Kondisi")}
+      <Field title="battery">
+        <input
+          name="battery"
+          type="number"
+          placeholder="0–100"
+          min={0}
+          max={100}
+          value={d.battery ?? ""}
+          onChange={(e) =>
+            set(
+              "battery",
+              e.target.value === ""
+                ? null
+                : Math.min(
+                    100,
+                    Math.max(0, Math.trunc(e.target.valueAsNumber)),
+                  ),
+            )
+          }
+        />
+      </Field>
+      {amount("cost")}
+      {amount("recommended")}
+      <details className="full extraFields">
+        <summary>Lokasi, jenis, nomor seri & foto</summary>
+        <div className="unitGrid">
+          {choice("location", "Lokasi")}
+          {choice("type", "Jenis iPhone")}
+          <Field title="serial">
+            <input
+              name="serial"
+              value={d.serial || ""}
+              onChange={(e) => set("serial", e.target.value || null)}
+            />
+          </Field>
+          <Field title="Foto unit" full>
+            <Photo
+              busy={busy}
+              value={d.photo}
+              change={(v) => set("photo", v)}
+            />
+          </Field>
+        </div>
+      </details>
     </div>
   );
 }
@@ -85,154 +119,48 @@ export function Repeater({
   items,
   change,
   busy,
-  fail,
+  dated,
 }: {
   items: Row[];
-  change: (x: Row[]) => void;
+  change: (items: Row[]) => void;
   busy: (n: number) => void;
-  fail: (e: string) => void;
+  dated: boolean;
 }) {
-  const { catalog } = useStore(),
-    ref = useRef<HTMLInputElement>(null),
-    [index, select] = useState(0);
-  const d = items[index] || {};
-  async function read(file: File) {
-    busy(1);
-    try {
-      if (file.size > 1e6) throw Error("Maksimal 1 MB.");
-      const csv = await import("papaparse");
-      const parsed = csv.parse<Row>(await file.text(), {
-        header: true,
-        skipEmptyLines: "greedy",
-      });
-      if (
-        parsed.errors.length ||
-        !parsed.data.length ||
-        parsed.data.length > 50
-      )
-        throw Error("Periksa format CSV, 1–50 unit per transaksi.");
-      const seen = new Set<string>();
-      const data = parsed.data.map((item, i) => {
-        const row: Row = {};
-        for (const k of unitFields) {
-          const v = item[k]?.trim();
-          const opt = catalog.options[k]?.find(
-            (o: Row) =>
-              o.status === "Active" &&
-              [o.name.toLowerCase(), o.id.toLowerCase()].includes(
-                v?.toLowerCase(),
-              ),
-          );
-          if (
-            (!v && !["serial", "imei2", "note", "accessories"].includes(k)) ||
-            (catalog.options[k] && !opt) ||
-            (numeric.includes(k) && !/^\d+$/.test(v)) ||
-            (v && k.startsWith("imei") && (!/^\d{15}$/.test(v) || seen.has(v)))
-          )
-            throw Error("Baris " + (i + 2) + " · periksa " + labels[k]);
-          if (v && k.startsWith("imei")) seen.add(v);
-          row[k] =
-            opt?.id ??
-            (numeric.includes(k)
-              ? Number(v)
-              : v || (["serial", "imei2"].includes(k) ? null : ""));
-        }
-        return row;
-      });
-      if (
-        items.some((x) => x.imei || x.photo) &&
-        !confirm("Ganti daftar input ini dengan isi CSV?")
-      )
-        return;
-      change(data);
-      select(0);
-      fail("");
-    } catch (e) {
-      fail((e as Error).message);
-    } finally {
-      busy(-1);
-    }
-  }
   return (
     <div className="stack">
-      <div className="row tools">
-        <h3>Unit ({items.length})</h3>
-        <div className="tools">
-          <a
-            className="link"
-            href={
-              "data:text/csv;charset=utf-8," +
-              encodeURIComponent("\ufeff" + unitFields.join(",") + "\n")
-            }
-            download="template-unit.csv"
-          >
-            <Download />
-            Template
-          </a>
-          <Button size="sm" onClick={() => ref.current?.click()}>
-            <FileUp />
-            Impor CSV
-          </Button>
-          <input
-            hidden
-            type="file"
-            accept=".csv"
-            ref={ref}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) read(f);
-              e.target.value = "";
-            }}
+      {items.map((d, i) => (
+        <section className="unitBlock" key={i}>
+          <div className="row">
+            <h3>
+              <Smartphone /> Unit {String(i + 1).padStart(2, "0")}
+            </h3>
+            {items.length > 1 ? (
+              <Button
+                aria-label="Hapus unit"
+                size="icon"
+                variant="ghost"
+                onClick={() => change(items.filter((_, j) => j !== i))}
+              >
+                <Trash2 />
+              </Button>
+            ) : (
+              <small>* Wajib diisi</small>
+            )}
+          </div>
+          <UnitFields
+            dated={dated}
+            d={d}
+            busy={busy}
+            onChange={(r) => change(items.map((v, j) => (i === j ? r : v)))}
           />
-        </div>
-      </div>
-      <small>
-        Gunakan nama master persis seperti di toko. Simpan IMEI sebagai teks.
-      </small>
-      <div className="tools">
-        {items.map((v, i) => (
-          <Button
-            size="sm"
-            key={i}
-            variant={i === index ? "primary" : "outline"}
-            onClick={() => select(i)}
-          >
-            #{i + 1} {v.imei?.slice(-4)}
-          </Button>
-        ))}
-        <Button
-          size="sm"
-          disabled={items.length >= 50}
-          onClick={() => {
-            change([
-              ...items,
-              { ...d, imei: "", imei2: null, serial: null, photo: undefined },
-            ]);
-            select(items.length);
-          }}
-        >
-          <Plus />
-          Unit
-        </Button>
-        {items.length > 1 && (
-          <Button
-            aria-label="Buang baris"
-            size="icon"
-            onClick={() => {
-              change(items.filter((_, i) => i !== index));
-              select(0);
-            }}
-          >
-            <Trash2 />
-          </Button>
-        )}
-      </div>
-      <UnitFields
-        d={d}
-        key={index}
-        onChange={(v) => change(items.map((x, i) => (i === index ? v : x)))}
-        busy={busy}
-      />
+        </section>
+      ))}
+      <Button
+        onClick={() => change([...items, {}])}
+        disabled={items.length >= 50}
+      >
+        <Plus /> Tambah unit
+      </Button>
     </div>
   );
 }

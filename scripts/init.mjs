@@ -29,11 +29,16 @@ const localCatalog =
   !remote && existsSync(".local/catalog.mjs")
     ? (await import("../.local/catalog.mjs")).default
     : {};
-const defaults = { ...localCatalog, payment_methods: methods };
+const defaults = {
+  conditions: ["Baru", "Bekas"],
+  ...localCatalog,
+  payment_methods: methods,
+  bank_accounts: ["Kas tunai"],
+};
 for (const [table, values] of Object.entries(defaults))
   values.forEach((name, i) =>
     sql.push(
-      `INSERT INTO ${table}(id,status,created_by,data) VALUES('${table}-${i}','Active','USR-OWNER','${JSON.stringify({ name, duration: table === "warranty_types" ? [0, 30, 365][i] : 0 }).replaceAll("'", "''")}');`,
+      `INSERT INTO ${table}(id,status,created_by,data) VALUES('${table}-${i}','Active','USR-OWNER','${JSON.stringify({ name, ...(table === "payment_methods" && i === 8 ? { delay: 1 } : {}), duration: table === "warranty_types" ? [0, 30, 365][i] : 0 }).replaceAll("'", "''")}');`,
     ),
   );
 sql.push(

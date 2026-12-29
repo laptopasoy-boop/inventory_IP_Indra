@@ -21,7 +21,7 @@ import {
   ArrowRight,
   Boxes,
 } from "lucide-react";
-import { today, days, age, rupiah, type Row } from "../shared/meta";
+import { today, days, rupiah, type Row } from "../shared/meta";
 import { period, periods, actions } from "../shared/reports";
 import {
   useStore,
@@ -50,23 +50,12 @@ const DIMS: Record<string, string> = {
   type: "Jenis",
   capacity: "Kapasitas",
   color: "Warna",
-  supplier: "Pemasok",
-  age: "Umur stok",
+  supplier: "Supplier",
 };
 function breakdown(rows: Row[], k: string, names: Row) {
   const groups = new Map<string, number>();
   for (const r of rows) {
-    const n = age(r.date);
-    const label =
-      k === "age"
-        ? n <= 30
-          ? "0–30 hari"
-          : n <= 60
-            ? "31–60 hari"
-            : n <= 90
-              ? "61–90 hari"
-              : "> 90 hari"
-        : names[r[k]] || "Lainnya";
+    const label = names[r[k]] || "Lainnya";
     groups.set(label, (groups.get(label) || 0) + r.n);
   }
   return [...groups]
@@ -156,7 +145,7 @@ export default function Dashboard({ overview }: { overview: boolean }) {
           "Rata-rata modal",
           rupiah(Math.round(value / (stock("Available") || 1))),
         ],
-        [ShoppingBag, "Dipesan", stock("Reserved") + " unit"],
+        [ShoppingBag, "Dalam perjalanan", stock("Transit") + " unit"],
       ]
     : [
         [
@@ -441,7 +430,7 @@ export default function Dashboard({ overview }: { overview: boolean }) {
                 </section>
               </div>
               <div className="three">
-                {["age", "location", "type"].map((k) => (
+                {["color", "location", "type"].map((k) => (
                   <section key={k} className="panel padded">
                     <h2>{DIMS[k]} · saat ini</h2>
                     <Bars

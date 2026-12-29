@@ -2,22 +2,14 @@ import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import {
   LayoutDashboard,
   Smartphone,
-  ChartPie,
   ShoppingCart,
   Files,
   PackagePlus,
   PackageMinus,
-  ClipboardList,
-  SlidersHorizontal,
-  ArrowLeftRight,
   History,
   Undo2,
-  Bookmark,
+  Landmark,
   Database,
-  Users,
-  Truck,
-  UserCog,
-  ScrollText,
   Settings,
   PanelLeft,
   Search,
@@ -33,8 +25,8 @@ import {
   ChartNoAxesCombined,
 } from "lucide-react";
 import { motion } from "motion/react";
-import { type Row } from "../shared/meta";
-import { reportNames, adminReports } from "../shared/reports";
+import { shortIMEI, type Row } from "../shared/meta";
+import { reportNames, reports } from "../shared/reports";
 import {
   api,
   Button,
@@ -57,7 +49,7 @@ const groups: [string, [string, string, ComponentType][]][] = [
     [
       ["dashboard", "Dashboard", LayoutDashboard],
       ["units", "Inventory", Smartphone],
-      ["overview", "Stock Overview", ChartPie],
+
       ["pos", "Point of Sale", ShoppingCart],
       ["reports", "Pusat Laporan", Files],
     ],
@@ -67,12 +59,9 @@ const groups: [string, [string, string, ComponentType][]][] = [
     [
       ["incoming", "Barang Masuk", PackagePlus],
       ["outgoing", "Barang Keluar", PackageMinus],
-      ["counts", "Stock Opname", ClipboardList],
-      ["adjustments", "Stock Adjustment", SlidersHorizontal],
-      ["transfers", "Stock Transfer", ArrowLeftRight],
-      ["history", "Riwayat Transaksi", History],
+      ["account", "Rekening & Kas", Landmark],
       ["returns", "Retur", Undo2],
-      ["reservations", "Reservasi", Bookmark],
+
       ["warranties", "Garansi", ShieldCheck],
       ["trades", "Tukar Tambah", Repeat2],
     ],
@@ -81,10 +70,8 @@ const groups: [string, [string, string, ComponentType][]][] = [
     "Manajemen",
     [
       ["master", "Master Data", Database],
-      ["customer", "Pelanggan", Users],
-      ["supplier", "Pemasok", Truck],
-      ["users", "Pengguna", UserCog],
-      ["audit", "Audit Log", ScrollText],
+
+      ["history", "Riwayat", History],
       ["settings", "Pengaturan", Settings],
     ],
   ],
@@ -155,7 +142,7 @@ function GlobalSearch() {
               >
                 <span>{r.name}</span>
                 <small>
-                  {reportNames[r.kind]} · {r.imei || r.id}
+                  {reportNames[r.kind]} · {shortIMEI(r.imei)} {r.id}
                 </small>
               </button>
             ))
@@ -194,7 +181,7 @@ function Sessions() {
   );
 }
 function ReportDirectory() {
-  const { can, go } = useStore(),
+  const { go } = useStore(),
     [q, set] = useState("");
   return (
     <>
@@ -213,20 +200,17 @@ function ReportDirectory() {
         </div>
       </div>
       <div className="directory">
-        {Object.entries(reportNames)
-          .filter(
-            ([k, v]) =>
-              (!adminReports.includes(k) || can("manage")) &&
-              (k !== "profit" || can("finance")) &&
-              v.toLowerCase().includes(q.toLowerCase()),
-          )
-          .map(([k, v]) => (
+        {Object.entries(reports)
+          .filter(([, v]) => v.toLowerCase().includes(q.toLowerCase()))
+          .map(([k, v], i) => (
             <button
               className="panel row"
               key={k}
               onClick={() => go("reports", { kind: k })}
             >
-              <ChartNoAxesCombined />
+              <span className={"reportIcon tint" + (i % 4)}>
+                <ChartNoAxesCombined />
+              </span>
               {v}
               <ArrowUpRight />
             </button>
@@ -255,6 +239,7 @@ export default function Workspace({
   const allowed = (k: string) =>
     !(
       (["users", "audit", "settings"].includes(k) && !can("manage")) ||
+      (k === "account" && !can("finance")) ||
       (k === "reports" && !can("reports")) ||
       (k === "pos" && !can("operations"))
     );
@@ -334,7 +319,10 @@ export default function Workspace({
           <hr />
           <h2>Sesi pengguna</h2>
           <Sessions />
-          <Button onClick={() => go("users")}>Kelola pengguna</Button>
+          <div className="tools">
+            <Button onClick={() => go("users")}>Kelola pengguna</Button>
+            <Button onClick={() => go("audit")}>Audit aktivitas</Button>
+          </div>
         </section>
       </>
     );
@@ -384,7 +372,23 @@ export default function Workspace({
                       aria-label={label}
                       title={label}
                       onClick={() => go(k)}
-                      className={page === k ? "active" : ""}
+                      className={
+                        page === k ||
+                        (k === "units" &&
+                          [
+                            "overview",
+                            "counts",
+                            "lines",
+                            "adjustments",
+                            "transfers",
+                          ].includes(page)) ||
+                        (k === "account" &&
+                          ["method", "payments"].includes(page)) ||
+                        (k === "outgoing" && page === "sales") ||
+                        (k === "settings" && ["audit", "users"].includes(page))
+                          ? "active"
+                          : ""
+                      }
                     >
                       <Icon />
                       <span>{label}</span>

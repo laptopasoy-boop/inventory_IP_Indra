@@ -4,6 +4,8 @@ import {
   monetary,
   reportNames,
   labels,
+  dateLabel,
+  reports,
   statuses,
 } from "../shared/reports";
 import { rupiah, today } from "../shared/meta";
@@ -25,8 +27,11 @@ export async function download(
   c: Row,
   invoice?: Row,
 ) {
-  if (invoice) await api("invoice-export", { id: invoice.id, mode });
-  const title = invoice ? "Invoice " + invoice.id : reportNames[kind];
+  if (invoice && mode !== "wa")
+    await api("invoice-export", { id: invoice.id, mode });
+  const title = invoice
+    ? "Invoice " + invoice.id
+    : reports[kind] || reportNames[kind];
   const filename = (invoice?.id || "iStore-" + kind) + "-" + today();
   const records: Row[] = [];
   let stats: Row = {};
@@ -94,16 +99,25 @@ export async function download(
           .map((k) => [labels[k], rupiah(stats[k])]),
       ];
   const pages: string[][] = [];
-  if (invoice) pages.push(["model", "imei", "imei2", "price", "net"]);
-  else
-    for (let i = 0; i < keys.length; i += 7)
-      pages.push(i ? [keys[0], ...keys.slice(i, i + 7)] : keys.slice(0, 7));
-  const top = invoice ? 88 : 46 + 17 * Math.ceil(summary.length / 4);
+  if (invoice) pages.push(["model", "imei", "end", "price", "net"]);
+  else {
+    const reference = keys.includes("id")
+      ? "id"
+      : keys.includes("sale")
+        ? "sale"
+        : keys[0];
+    const rest = keys.filter((k) => k !== reference);
+    for (let i = 0; i < rest.length; i += 7)
+      pages.push([reference, ...rest.slice(i, i + 7)]);
+  }
+  const top = invoice ? 99 : 46 + 17 * Math.ceil(summary.length / 4);
   for (const [section, cols] of pages.entries()) {
     if (section) pdf.addPage();
     const rows: Row[] = invoice ? invoice.items : records;
     autoTable(pdf, {
-      head: [cols.map((k) => labels[k] || k)],
+      head: [
+        cols.map((k) => (k === "date" ? dateLabel(kind) : labels[k] || k)),
+      ],
       body: rows.map((r) =>
         cols.map((k) =>
           invoice && k === "model"
@@ -178,6 +192,18 @@ export async function download(
             49,
             { maxWidth: width - 26 },
           );
+          if (invoice.trade)
+            pdf.text(
+              "Tukar tambah   " +
+                (c.names[invoice.tradeModel] || "HP lama") +
+                "   /   " +
+                rupiah(invoice.tradeValue) +
+                "   /   Dibayar toko " +
+                rupiah(invoice.payout),
+              13,
+              70,
+              { maxWidth: width - 26 },
+            );
           pdf.text(
             "Subtotal " +
               rupiah(invoice.subtotal) +
@@ -206,7 +232,7 @@ export async function download(
           w = (width - 26) / count;
         summary.forEach(([key, value], i) => {
           const x = 13 + (i % count) * w,
-            y = (invoice ? 67 : 42) + 17 * Math.floor(i / count);
+            y = (invoice ? 78 : 42) + 17 * Math.floor(i / count);
           pdf
             .setFillColor("#edf5f1")
             .roundedRect(x, y, w - 2, 15, 1.6, 1.6, "F");
@@ -234,6 +260,57 @@ export async function download(
     pdf.text(i + " / " + pdf.getNumberOfPages(), width - 13, height - 9, {
       align: "right",
     });
+  }
+  if (mode === "wa" && invoice) {
+    const phone = String(invoice.phone)
+      .replace(/\D/g, "")
+      .replace(/^0/, "62")
+      .replace(/^8/, "628");
+    if (!/^\d{8,15}$/.test(phone)) throw Error("Nomor WhatsApp tidak valid.");
+    if (
+      !window.confirm(
+        "Siapkan pesan untuk " +
+          invoice.customerName +
+          "? Siapa pun dengan tautan dapat mengunduh PDF selama 7 hari atau sampai invoice berubah. Periksa penerima sebelum menekan Kirim.",
+      )
+    )
+      return;
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
+    try {
+      const r = await fetch(
+        "/api/invoice-link/" + invoice.id + "?version=" + invoice.version,
+        {
+          method: "POST",
+          headers: { "x-istore": "1", "content-type": "application/pdf" },
+          body: pdf.output("blob"),
+        },
+      );
+      const data = await r.json() as Row;
+      if (!r.ok) throw Error(data.error || "Gagal membuat tautan.");
+      const message = [
+        "Halo " +
+          invoice.customerName +
+          ", terima kasih sudah berbelanja di " +
+          c.shop.name +
+          ".",
+        "Invoice " + invoice.id + " · " + invoice.date,
+        "Total " + rupiah(invoice.total) + " · Dibayar " + rupiah(invoice.paid),
+        invoice.balance
+          ? "Sisa pembayaran " + rupiah(invoice.balance)
+          : "Pembayaran lunas.",
+        "Unduh invoice PDF (berlaku 7 hari):",
+        location.origin + data.path,
+      ].join("\n");
+      const link =
+        "https://wa.me/" + phone + "?text=" + encodeURIComponent(message);
+      if (tab) tab.location.replace(link);
+      else location.assign(link);
+    } catch (e) {
+      tab?.close();
+      throw e;
+    }
+    return;
   }
   if (mode === "print") {
     const frame = document.createElement("iframe"),

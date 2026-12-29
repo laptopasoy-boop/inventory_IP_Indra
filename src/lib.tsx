@@ -18,7 +18,7 @@ import {
   LoaderCircle,
   AlertCircle,
 } from "lucide-react";
-import { type Row, rupiah, masters } from "../shared/meta";
+import { type Row, rupiah, masters, shortIMEI } from "../shared/meta";
 import {
   labels,
   statuses,
@@ -192,7 +192,7 @@ export function format(c: Row, k: string, v: any): string {
           ? x
           : [
               x.label || c.names[x.model],
-              x.imei,
+              shortIMEI(x.imei),
               rupiah(x.price ?? x.cost),
               x.returned ? "Retur" : "",
             ]
@@ -201,11 +201,14 @@ export function format(c: Row, k: string, v: any): string {
       )
       .join("; ");
   if (typeof v === "object") return JSON.stringify(v);
+  if (k === "imei" || k === "imei2") return shortIMEI(v);
+  if (k === "tradeModel") return c.names[v] || v;
+  if (k === "direction") return v === "Customer" ? "Pelanggan" : "Supplier";
   if (monetary.includes(k)) return rupiah(v);
   if (k === "action") return actions[v] || String(v);
   if (["status", "target", "previous"].includes(k))
     return statuses[v] || String(v);
-  if (["date", "end", "until", "lastDate", "cancelDate"].includes(k))
+  if (["date", "settles", "end", "until", "lastDate", "cancelDate"].includes(k))
     return asDate(v);
   if (k === "battery") return v + "%";
   if (typeof v === "boolean") return v ? "Ya" : "Tidak";
@@ -239,6 +242,30 @@ export function Choose({
   clear?: boolean;
   disabled?: boolean;
 }) {
+  const { catalog, can, refresh } = useStore();
+  const kind = Object.keys(masters).find((k) => catalog.options[k] === options);
+  const create =
+    kind && can("manage") && !["condition", "method"].includes(kind);
+  const [adding, add] = useState(false),
+    [problem, fail] = useState("");
+  async function addOption() {
+    if (!q.trim() || !kind || adding) return;
+    add(true);
+    fail("");
+    try {
+      const result = await run(
+        "master",
+        { kind, name: q.trim() },
+        crypto.randomUUID(),
+      );
+      await refresh();
+      pick(result.id);
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      add(false);
+    }
+  }
   const [open, toggle] = useState(false),
     [q, search] = useState("");
   const list = options.map((v) =>
@@ -251,12 +278,15 @@ export function Choose({
   function pick(id: string) {
     onChange(id);
     toggle(false);
+    search("");
+    fail("");
   }
   return (
     <Popover.Root
       open={open}
       onOpenChange={(v) => {
         toggle(v);
+        fail("");
         search("");
       }}
       modal
@@ -264,7 +294,8 @@ export function Choose({
       <Popover.Trigger
         disabled={disabled}
         type="button"
-        className="control choose"
+        aria-label={placeholder}
+        className={"control choose " + (!value ? "unset" : "")}
       >
         <span>{list.find((v) => v.id === value)?.name || placeholder}</span>
         <ChevronDown />
@@ -281,15 +312,16 @@ export function Choose({
           collisionPadding={12}
           className="pop"
         >
-          {list.length > 5 && (
+          {(list.length > 5 || create) && (
             <input
-              placeholder="Cari pilihan…"
+              placeholder={create ? "Cari atau tambah…" : "Cari pilihan…"}
               value={q}
               onChange={(e) => search(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
                   if (matches[0]) pick(matches[0].id);
+                  else if (create) void addOption();
                 }
               }}
             />
@@ -300,12 +332,39 @@ export function Choose({
             </button>
           )}
           {matches.map((o) => (
-            <button key={o.id} type="button" onClick={() => pick(o.id)}>
+            <button
+              key={o.id}
+              data-current={o.id === value}
+              type="button"
+              onClick={() => pick(o.id)}
+            >
               {o.name}
               {o.id === value && <Check />}
             </button>
           ))}
-          {!matches.length && <small>Tidak ada pilihan aktif.</small>}
+          {create &&
+          q.trim() &&
+          !matches.some(
+            (o) => o.name.toLowerCase() === q.trim().toLowerCase(),
+          ) ? (
+            <button
+              className="quickAdd"
+              type="button"
+              onClick={addOption}
+              disabled={adding}
+            >
+              + Tambah “{q.trim()}”
+            </button>
+          ) : (
+            !matches.length && (
+              <small>
+                {create
+                  ? "Ketik nama untuk menambah pilihan."
+                  : "Tidak ada pilihan aktif."}
+              </small>
+            )
+          )}
+          {problem && <small role="alert">{problem}</small>}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

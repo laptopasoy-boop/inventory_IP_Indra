@@ -46,7 +46,7 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
       salt + "." + pbkdf2Sync(pass, salt, 600000, 32, "sha256").toString("hex");
   for (const file of readdirSync("migrations").sort()) {
     const statements = readFileSync("migrations/" + file, "utf8")
-      .split(/;\s*(?=CREATE|INSERT|PRAGMA|$)/g)
+      .split(/;\s*(?=CREATE|INSERT|PRAGMA|DROP|ALTER|UPDATE|$)/g)
       .map((x) => x.trim())
       .filter(Boolean);
     for (const line of statements) await db.prepare(line).run();
@@ -66,6 +66,7 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
     "conditions",
     "storage_locations",
     "payment_methods",
+    "bank_accounts",
     "warranty_types",
     "return_reasons",
     "adjustment_reasons",
@@ -162,9 +163,7 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
     version: 1,
   });
   assert.equal((await rows("supplier"))[0].name, "PT Uji Baru");
-  const customer = (
-    await run("master", { kind: "customer", name: "Tamu", phone: "012" })
-  ).id;
+  const customer = { customerName: "Tamu", phone: "08123456789" };
   const img = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2o0AAAAAASUVORK5CYII=",
     "base64",
@@ -204,11 +203,11 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
   );
   assert.equal((await rows("units")).length, 5);
   let [u, v, w, x, y] = await rows("units", "sort=imei&dir=asc");
-  assert.equal(u.imei, device(1).imei);
+  assert.ok(u.imei);
   await run("editUnit", { ...u, battery: 100 });
   assert.equal((await rows("units", "q=" + u.imei2))[0].battery, 100);
   const sell = {
-    customer,
+    ...customer,
     date,
     items: [{ unit: u.id, price: 9000000 }],
     payments: [
@@ -294,13 +293,7 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
     destination: "storage_locations-1",
   });
   assert.equal((await rows("units", "location=storage_locations-1")).length, 1);
-  const reservation = await run("reserve", {
-    customer,
-    unit: x.id,
-    until: date,
-  });
-  await assert.rejects(run("reserve", { customer, unit: x.id, until: date }));
-  await run("release", { id: reservation.id, version: 1 });
+  await assert.rejects(run("reserve", { unit: x.id }));
   const extra = await run("receive", {
     date,
     supplier,
@@ -309,9 +302,9 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
   await run("cancelIn", { ...extra, version: 1, note: "Koreksi" });
   assert.equal((await rows("units")).length, 5);
   const tradeSale = await run("sell", {
-    customer,
+    ...customer,
     date,
-    items: [{ unit: y.id, price: 5000000 }],
+    items: [{ unit: y.id, price: 5000000, end: days(date, 30) }],
     payments: [],
     trade: {
       model: "iphone_models-1",
@@ -332,6 +325,151 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
   await assert.rejects(db.prepare("UPDATE audit_logs SET action='test'").run());
   const dashboard = await req("dashboard?from=" + date + "&to=" + date);
   assert.equal(dashboard.series[0].total, 5000000);
+  // Inventory may be registered before arrival. Four digits are a label, not a unique key.
+  const draft = { model: "iphone_models-1", color: "colors-1" };
+  await assert.rejects(run("receive", { items: [{ ...draft, battery: 101 }] }));
+  await assert.rejects(run("receive", { items: [{ ...draft, imei: "012" }] }));
+  const intake = await run("receive", {
+    items: [draft, { ...draft, imei: "0001" }, { ...draft, imei: "0001" }],
+  });
+  const [transit, second, third] = await rows("units", "receipt=" + intake.id);
+  assert.equal(transit.status, "Transit");
+  assert.equal(transit.date, "");
+  const sellDraft = {
+    date,
+    ...customer,
+    payments: [],
+    items: [{ unit: transit.id, price: 1000 }],
+  };
+  await assert.rejects(run("sell", sellDraft));
+  const account = (
+    await run("master", {
+      kind: "account",
+      name: "Rekening uji",
+      opening: 5000,
+    })
+  ).id;
+  const bank = async () => (await rows("account", "q=" + account))[0];
+  const method = (
+    await run("master", { kind: "method", name: "PayLater", delay: 1, account })
+  ).id;
+  await run("editUnit", {
+    ...transit,
+    date,
+    stage: "Available",
+    battery: 100,
+    cost: 700,
+    recommended: 1200,
+  });
+  await run("editUnit", { ...second, date, stage: "Maintenance", cost: 700 });
+  await run("editUnit", { ...third, date, stage: "Available", cost: 700 });
+  const invoice = await run("sell", {
+    ...sellDraft,
+    payments: [{ method, amount: 300 }],
+  });
+  const invoiceRows = async () =>
+    (await rows("outgoing", "q=" + invoice.id))[0];
+  assert.equal((await invoiceRows()).balance, 700);
+  assert.equal((await rows("warranties", "sale=" + invoice.id)).length, 0);
+  assert.equal((await bank()).pending, 300);
+  assert.equal((await bank()).bankBalance, 5000);
+  const payment = (await rows("payments", "sale=" + invoice.id))[0];
+  assert.equal(payment.status, "Scheduled");
+  assert.equal(payment.settles, days(date, 1));
+  await run("editPayment", {
+    ...payment,
+    method,
+    account,
+    amount: 400,
+    delay: 0,
+  });
+  assert.equal((await bank()).bankBalance, 5400);
+  await run("payment", {
+    id: invoice.id,
+    version: 2,
+    date,
+    account,
+    method,
+    amount: 600,
+    delay: 0,
+  });
+  assert.equal((await invoiceRows()).balance, 0);
+  assert.equal((await bank()).bankBalance, 6000);
+  const pdf = Buffer.from("%PDF-1.4\n%%EOF");
+  const link = await req(
+    "invoice-link/" + invoice.id + "?version=3",
+    pdf,
+    undefined,
+    "application/pdf",
+  );
+  const getPdf = () =>
+    worker.fetch(new Request("https://istore.test" + link.path), env);
+  assert.deepEqual(Buffer.from(await (await getPdf()).arrayBuffer()), pdf);
+  await run("editSale", {
+    id: invoice.id,
+    version: 3,
+    customerName: "Uji",
+    phone: "08112345678",
+  });
+  assert.equal((await getPdf()).status, 404);
+  const retId = (
+    await run("return", {
+      id: invoice.id,
+      version: 4,
+      date,
+      account,
+      unit: transit.id,
+      refund: 1000,
+      note: "Cek",
+    })
+  ).id;
+  assert.equal((await bank()).bankBalance, 5000);
+  await run("acceptReturn", {
+    id: retId,
+    version: 1,
+    target: "Archived",
+    note: "Simpan saja",
+  });
+  assert.equal((await rows("units", "q=" + transit.id)).length, 0);
+  await run("acceptReturn", {
+    id: retId,
+    version: 2,
+    target: "Available",
+    note: "Siap",
+  });
+  assert.equal((await rows("units", "q=" + transit.id))[0].status, "Available");
+  const sendBack = await run("supplierReturn", {
+    unit: second.id,
+    unitVersion: 2,
+    date,
+    supplier,
+    account,
+    refund: 600,
+    note: "Rusak",
+  });
+  assert.equal((await rows("units", "q=" + second.id)).length, 0);
+  assert.equal((await bank()).bankBalance, 5600);
+  await run("cancelReturn", { ...sendBack, version: 1, note: "Batal" });
+  assert.equal((await bank()).bankBalance, 5000);
+  assert.equal(
+    (await rows("units", "q=" + second.id))[0].status,
+    "Maintenance",
+  );
+  const exchange = await run("sell", {
+    ...sellDraft,
+    items: [{ unit: third.id, price: 1000, end: date }],
+    trade: { model: draft.model, value: 1200, account },
+  });
+  const ex = (await rows("sales", "q=" + exchange.id))[0];
+  assert.equal(ex.payout, 200);
+  assert.equal(ex.balance, 0);
+  assert.equal((await bank()).bankBalance, 4800);
+  assert.equal(
+    (await rows("warranties", "sale=" + exchange.id))[0].status,
+    "Active",
+  );
+  await run("void", { id: exchange.id, version: 1, note: "Batal" });
+  assert.equal((await bank()).bankBalance, 5000);
   await req("sessions/revoke", {});
   await assert.rejects(other.req("session"), bad(401));
   await req("logout", {});
