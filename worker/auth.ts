@@ -1,9 +1,5 @@
-import {
-  pbkdf2Sync,
-  randomBytes,
-  createHash,
-  timingSafeEqual,
-} from "node:crypto";
+import { passwordHash } from "../shared/password";
+import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -22,8 +18,6 @@ import { type Row } from "../shared/meta";
 export type App = { Bindings: Env; Variables: { user: Row } };
 export const digest = (v: string) =>
   createHash("sha256").update(v).digest("hex");
-const hash = (v: string, salt = randomBytes(16).toString("hex")) =>
-  salt + "." + pbkdf2Sync(v, salt, 600000, 32, "sha256").toString("hex");
 const loginSchema = z.object({
   username: z
     .string()
@@ -80,9 +74,14 @@ export async function login(c: Context<App>) {
     "SELECT * FROM users WHERE username=?",
     body.username,
   ).first<Row>();
-  const test = hash(body.password, user?.password_hash?.split(".")[0]);
+  const test = passwordHash(
+    body.password,
+    c.env.ISTORE_PEPPER,
+    user?.password_hash?.split(".")[0],
+  );
   if (
     !user ||
+    test.length !== user.password_hash.length ||
     !timingSafeEqual(Buffer.from(test), Buffer.from(user.password_hash)) ||
     user.status !== "Active"
   ) {
@@ -167,7 +166,7 @@ export async function saveUser(tx: Tx, p: Row) {
       role,
       status,
       json(info),
-      password ? hash(password) : null,
+      password ? passwordHash(password, tx.env.ISTORE_PEPPER) : null,
       key,
     );
     tx.add("DELETE FROM sessions WHERE user_id=?", key);
@@ -176,7 +175,7 @@ export async function saveUser(tx: Tx, p: Row) {
       "INSERT INTO users(id,username,password_hash,role,status,data,created_by) VALUES(?,?,?,?,?,?,?)",
       key,
       username,
-      hash(password!),
+      passwordHash(password!, tx.env.ISTORE_PEPPER),
       role,
       status,
       json(info),

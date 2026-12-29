@@ -1,3 +1,4 @@
+import { passwordHash } from "../shared/password.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
@@ -126,6 +127,16 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
   await assert.rejects(req("catalog"), bad(401));
   await assert.rejects(login("admin", pass + "1"), bad(401));
   await login();
+  // Verify production login using the same derivation as remote initialization.
+  const pepper = randomBytes(32).toString("hex");
+  const hashV2 = passwordHash(pass, pepper);
+  await db
+    .prepare("UPDATE users SET password_hash=? WHERE id='u'")
+    .bind(hashV2)
+    .run();
+  env.ISTORE_PEPPER = randomBytes(32).toString("hex");
+  await assert.rejects(other.login(), bad(401));
+  env.ISTORE_PEPPER = pepper;
   await other.login();
   await run("user", {
     username: "cashier",

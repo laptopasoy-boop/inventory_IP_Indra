@@ -12,7 +12,7 @@ test("Foto privat melalui Worker", async (t) => {
   const storage = photos(env);
   const bytes = new Uint8Array([1, 2, 3]);
   const mock = t.mock.method(globalThis, "fetch", async (url, init) => {
-    assert.equal(init.redirect, "error");
+    assert.equal(init.redirect, "manual");
     assert.equal(init.headers.get("apikey"), env.SUPABASE_SECRET_KEY);
     const prefix = init.method === "POST" ? "" : "authenticated/";
     assert.equal(

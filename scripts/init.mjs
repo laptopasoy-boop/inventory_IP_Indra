@@ -1,4 +1,5 @@
-import { randomBytes, pbkdf2Sync } from "node:crypto";
+import { passwordHash } from "../shared/password.ts";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { methods } from "../shared/meta.ts";
@@ -15,9 +16,12 @@ const password =
 if (!password || password.length < 12 || password.length > 128)
   throw Error("Tentukan ISTORE_PASSWORD sepanjang 12–128 karakter.");
 mkdirSync(".local", { recursive: true });
-const salt = randomBytes(16).toString("hex");
-const hash =
-  salt + "." + pbkdf2Sync(password, salt, 600000, 32, "sha256").toString("hex");
+if (remote && !process.env.ISTORE_PEPPER)
+  throw Error("ISTORE_PEPPER belum diatur");
+const hash = passwordHash(
+  password,
+  remote ? process.env.ISTORE_PEPPER : undefined,
+);
 const sql = [
   `INSERT INTO users(id,username,password_hash,role,status,data) VALUES('USR-OWNER','${username}','${hash}','admin','Active','{"name":"Pemilik"}');`,
 ];

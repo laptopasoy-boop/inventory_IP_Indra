@@ -1,7 +1,7 @@
 import { photos, type PhotoEnv } from "./photos";
 import { table, masters, today, type Row } from "../shared/meta";
 import { z } from "zod";
-export type Env = PhotoEnv & { DB: D1Database };
+export type Env = PhotoEnv & { DB: D1Database; ISTORE_PEPPER?: string };
 export class Problem extends Error {
   constructor(
     message: string,

@@ -37,7 +37,7 @@ export function photos(env: PhotoEnv) {
       method,
       headers,
       body,
-      redirect: "error",
+      redirect: "manual",
     });
     if (method !== "POST" && res.status === 404) return null;
     if (!res.ok) {
