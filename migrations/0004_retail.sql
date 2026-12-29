@@ -18,9 +18,11 @@ CREATE TABLE inventory_next(
  serial TEXT GENERATED ALWAYS AS (json_extract(data,'$.serial')) VIRTUAL COLLATE NOCASE UNIQUE,
  cost INTEGER GENERATED ALWAYS AS (json_extract(data,'$.cost')) VIRTUAL NOT NULL CHECK(cost>=0)
 );
-INSERT INTO inventory_next(id,status,version,created_by,created_at,updated_at,data) SELECT id,status,version,created_by,created_at,updated_at,data FROM inventory_units;
+CREATE TABLE inventory_copy AS SELECT id,status,version,created_by,created_at,updated_at,data FROM inventory_units;
 DROP TABLE inventory_units;
 ALTER TABLE inventory_next RENAME TO inventory_units;
+INSERT INTO inventory_units(id,status,version,created_by,created_at,updated_at,data) SELECT id,status,version,created_by,created_at,updated_at,data FROM inventory_copy;
+DROP TABLE inventory_copy;
 CREATE INDEX inventory_units_status ON inventory_units(status,business_date);
 CREATE INDEX inventory_units_model_id ON inventory_units(model_id);
 CREATE INDEX inventory_units_capacity_id ON inventory_units(capacity_id);
