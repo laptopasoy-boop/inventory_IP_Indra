@@ -1,0 +1,2 @@
+CREATE UNIQUE INDEX trade_imei ON trade_in_transactions(json_extract(data,'$.imei')) WHERE status='Under Inspection';
+CREATE TRIGGER trade_hold BEFORE INSERT ON inventory_units WHEN EXISTS(SELECT 1 FROM trade_in_transactions WHERE status='Under Inspection' AND json_extract(data,'$.imei') IN (NEW.imei,NEW.imei2) AND id<>coalesce(json_extract(NEW.data,'$.trade'),'')) BEGIN SELECT RAISE(ABORT,'IMEI duplicate'); END;

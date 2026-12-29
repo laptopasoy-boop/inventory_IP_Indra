@@ -1,0 +1,328 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+import { getPlatformProxy } from "wrangler";
+import { randomBytes, pbkdf2Sync } from "node:crypto";
+import { readFileSync, readdirSync, mkdirSync } from "node:fs";
+
+import { today, days } from "../shared/meta.ts";
+
+import { reportNames } from "../shared/reports.ts";
+function device(i) {
+  return {
+    model: "iphone_models-0",
+    capacity: "capacities-0",
+    color: "colors-0",
+    type: "iphone_types-0",
+    grade: "unit_grades-0",
+    condition: "conditions-0",
+    warranty: "warranty_types-0",
+    location: "storage_locations-0",
+    imei: String(i).padStart(15, "0"),
+    imei2: "1" + String(i).padStart(14, "0"),
+    battery: 90,
+    cost: 4500000,
+    recommended: 5000000,
+  };
+}
+
+test("Worker dan D1/R2 terisolasi", async (t) => {
+  mkdirSync(".local", { recursive: true });
+  await build({
+    entryPoints: ["worker/index.ts"],
+    platform: "node",
+    format: "esm",
+    bundle: true,
+    outfile: ".local/test-worker.mjs",
+  });
+  const { default: worker } = await import("../.local/test-worker.mjs");
+  const { env, dispose } = await getPlatformProxy({ persist: false });
+  t.after(dispose);
+  const db = env.DB;
+  const pass = randomBytes(18).toString("hex"),
+    salt = randomBytes(16).toString("hex"),
+    hash =
+      salt + "." + pbkdf2Sync(pass, salt, 600000, 32, "sha256").toString("hex");
+  for (const file of readdirSync("migrations").sort()) {
+    const statements = readFileSync("migrations/" + file, "utf8")
+      .split(/;\s*(?=CREATE|INSERT|PRAGMA|$)/g)
+      .map((x) => x.trim())
+      .filter(Boolean);
+    for (const line of statements) await db.prepare(line).run();
+  }
+  await db
+    .prepare(
+      "INSERT INTO users(id,username,password_hash,role,status,data) VALUES('u','admin',?,'admin','Active','{}')",
+    )
+    .bind(hash)
+    .run();
+  for (const k of [
+    "iphone_models",
+    "capacities",
+    "colors",
+    "iphone_types",
+    "unit_grades",
+    "conditions",
+    "storage_locations",
+    "payment_methods",
+    "warranty_types",
+    "return_reasons",
+    "adjustment_reasons",
+  ]) {
+    for (let i = 0; i < 14; i++)
+      await db
+        .prepare(
+          "INSERT INTO " +
+            k +
+            "(id,created_by,data,status) VALUES(?,'u',?,'Active')",
+        )
+        .bind(k + "-" + i, JSON.stringify({ name: k + i, duration: 30 }))
+        .run();
+  }
+  function client() {
+    let cookie = "";
+    async function req(
+      path,
+      obj,
+      key = crypto.randomUUID(),
+      mime = "application/json",
+    ) {
+      const res = await worker.fetch(
+        new Request("https://istore.test/api/" + path, {
+          headers: {
+            cookie,
+            origin: "https://istore.test",
+            "Content-Type": mime,
+            "X-iStore": "1",
+            "Idempotency-Key": key,
+          },
+          method: obj ? "POST" : "GET",
+          body: obj && mime === "application/json" ? JSON.stringify(obj) : obj,
+        }),
+        env,
+      );
+      cookie = res.headers.get("set-cookie")?.split(";")[0] ?? cookie;
+      const data =
+        mime === "image/get" ? await res.arrayBuffer() : await res.json();
+      if (!res.ok)
+        throw Object.assign(new Error(path + " " + data.error), {
+          status: res.status,
+        });
+      return data;
+    }
+    return {
+      req,
+      run: (action, data, key) => req("command", { ...data, action }, key),
+      login: (username = "admin", password = pass) =>
+        req("login", { username, password }),
+      rows: async (k, f = "") =>
+        (await req("list/" + k + "?size=100&" + f)).rows,
+    };
+  }
+  const { req, login, run, rows } = client(),
+    other = client(),
+    staff = client(),
+    bad = (status) => (e) => e.status === status;
+  await assert.rejects(req("catalog"), bad(401));
+  await assert.rejects(login("admin", pass + "1"), bad(401));
+  await login();
+  await other.login();
+  await run("user", {
+    username: "cashier",
+    role: "staff",
+    active: true,
+    name: "QA",
+    password: pass,
+    override: ["operations"],
+  });
+  await staff.login("cashier");
+  await assert.rejects(staff.rows("users"), bad(403));
+  await assert.rejects(staff.rows("audit"), bad(403));
+  await assert.rejects(staff.rows("units", "export=pdf"), bad(403));
+  await assert.rejects(staff.run("approve", { accept: true }), bad(403));
+  const supplier = (
+    await run("master", { kind: "supplier", name: "PT Uji", phone: "080" })
+  ).id;
+  await run("master", {
+    kind: "supplier",
+    id: supplier,
+    name: "PT Uji Baru",
+    phone: "080",
+    version: 1,
+  });
+  assert.equal((await rows("supplier"))[0].name, "PT Uji Baru");
+  const customer = (
+    await run("master", { kind: "customer", name: "Tamu", phone: "012" })
+  ).id;
+  const img = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2o0AAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const { key: photo } = await req("photos", img, undefined, "image/png");
+  assert.deepEqual(
+    Buffer.from(
+      await req("photos/" + photo, undefined, undefined, "image/get"),
+    ),
+    img,
+  );
+  await assert.rejects(
+    req("photos", Buffer.from("invalid"), undefined, "image/png"),
+    bad(400),
+  );
+  const date = today(),
+    batch = {
+      date,
+      supplier,
+      items: [
+        { ...device(1), photo },
+        device(2),
+        device(3),
+        device(4),
+        device(5),
+      ],
+    };
+  const key = crypto.randomUUID(),
+    first = await run("receive", batch, key);
+  assert.deepEqual(await run("receive", batch, key), first);
+  await assert.rejects(
+    run("receive", {
+      ...batch,
+      items: [device(6), { ...device(7), imei: device(1).imei2 }],
+    }),
+    bad(409),
+  );
+  assert.equal((await rows("units")).length, 5);
+  let [u, v, w, x, y] = await rows("units", "sort=imei&dir=asc");
+  assert.equal(u.imei, device(1).imei);
+  await run("editUnit", { ...u, battery: 100 });
+  assert.equal((await rows("units", "q=" + u.imei2))[0].battery, 100);
+  const sell = {
+    customer,
+    date,
+    items: [{ unit: u.id, price: 9000000 }],
+    payments: [
+      { method: "payment_methods-0", amount: 1000000 },
+      { method: "payment_methods-1", amount: 2000000 },
+    ],
+    discount: 50000,
+    fees: 10000,
+  };
+  const race = await Promise.allSettled([
+    run("sell", sell),
+    other.run("sell", sell),
+  ]);
+  assert.equal(race.filter((x) => x.status === "fulfilled").length, 1);
+  assert.equal((await rows("sales")).length, 1);
+  assert((await req("search?q=" + u.imei)).matches.some((r) => r.id === u.id));
+  assert.equal((await req("sessions")).n, 2);
+  const sale = (await rows("sales"))[0];
+  assert.equal(sale.cost, u.cost);
+  assert.equal(sale.profit, 8960000 - u.cost);
+  assert.equal(sale.status, "Partial");
+  assert.equal(sale.balance, 5960000);
+  await assert.rejects(
+    run("sell", {
+      ...sell,
+      items: [{ unit: v.id, price: 1000000 }, ...sell.items],
+    }),
+  );
+  assert.equal((await rows("units", "q=" + v.imei))[0].status, "Available");
+  await run("payment", {
+    id: sale.id,
+    version: 1,
+    date,
+    amount: sale.balance,
+    method: "payment_methods-0",
+  });
+  assert.equal((await rows("sales"))[0].status, "Paid");
+  await run("void", { id: sale.id, version: 2, note: "Uji batal" });
+  assert.equal((await rows("units", "q=" + u.imei))[0].status, "Available");
+  assert((await rows("payments")).every((p) => p.status === "Cancelled"));
+  const sale2 = await run("sell", sell);
+  const ret = await run("return", {
+    id: sale2.id,
+    version: 1,
+    unit: u.id,
+    note: "Cek kamera",
+    condition: "conditions-1",
+    refund: 3000000,
+    returnReason: "return_reasons-0",
+  });
+  await run("acceptReturn", {
+    id: ret.id,
+    version: 1,
+    target: "Available",
+    note: "Lolos",
+  });
+  const count = await run("count", {
+    location: v.location,
+    date,
+    scans: [v.imei2],
+    final: false,
+  });
+  await run("count", {
+    location: v.location,
+    date,
+    scans: [v.imei2],
+    final: true,
+    id: count.id,
+    version: 1,
+  });
+  assert.equal((await rows("lines", "status=Kurang")).length, 4);
+  assert.equal((await rows("units", "status=Available")).length, 5);
+  const correction = await staff.run("adjust", {
+    unit: w.id,
+    reason: "adjustment_reasons-1",
+    note: "LCD",
+    target: "Damaged",
+  });
+  await run("approve", { id: correction.id, version: 1, accept: true });
+  await run("transfer", {
+    units: [v.id],
+    date,
+    destination: "storage_locations-1",
+  });
+  assert.equal((await rows("units", "location=storage_locations-1")).length, 1);
+  const reservation = await run("reserve", {
+    customer,
+    unit: x.id,
+    until: date,
+  });
+  await assert.rejects(run("reserve", { customer, unit: x.id, until: date }));
+  await run("release", { id: reservation.id, version: 1 });
+  const extra = await run("receive", {
+    date,
+    supplier,
+    items: [device(9), device(10)],
+  });
+  await run("cancelIn", { ...extra, version: 1, note: "Koreksi" });
+  assert.equal((await rows("units")).length, 5);
+  const tradeSale = await run("sell", {
+    customer,
+    date,
+    items: [{ unit: y.id, price: 5000000 }],
+    payments: [],
+    trade: {
+      model: "iphone_models-1",
+      condition: "conditions-1",
+      value: 1000000,
+      imei: device(8).imei,
+    },
+  });
+  const tr = (await rows("trades"))[0];
+  await run("acceptTrade", { ...device(8), supplier, id: tr.id, version: 1 });
+  const warranty = (await rows("warranties", "sale=" + tradeSale.id))[0];
+  await run("claim", { id: warranty.id, version: 1, note: "Cek baterai" });
+  assert.equal((await rows("claims")).length, 1);
+  assert.equal((await rows("units", "to=" + days(date, -1))).length, 0);
+  for (const kind of Object.keys(reportNames))
+    await rows(kind, "from=" + date + "&to=" + date);
+  assert(!JSON.stringify(await rows("audit")).includes(hash));
+  await assert.rejects(db.prepare("UPDATE audit_logs SET action='test'").run());
+  const dashboard = await req("dashboard?from=" + date + "&to=" + date);
+  assert.equal(dashboard.series[0].total, 5000000);
+  await req("sessions/revoke", {});
+  await assert.rejects(other.req("session"), bad(401));
+  await req("logout", {});
+  await assert.rejects(req("session"), bad(401));
+});

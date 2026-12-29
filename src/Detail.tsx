@@ -1,0 +1,281 @@
+import {
+  useStore,
+  Modal,
+  format,
+  Button,
+  Badge,
+  type Row,
+  useRemote,
+  Loading,
+  Failure,
+} from "./lib";
+import { masters, rupiah } from "../shared/meta";
+import { labels, reportNames, fields } from "../shared/reports";
+import { Exports } from "./Records";
+function Related({ kind, params }: { kind: string; params: string }) {
+  const { open, go, catalog } = useStore(),
+    { data, error, retry } = useRemote("list/" + kind + "?size=6&" + params);
+  return (
+    <section className="related">
+      <div className="row">
+        <h3>{reportNames[kind]}</h3>
+        {!!data?.stats.count && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              go(kind, Object.fromEntries(new URLSearchParams(params)))
+            }
+          >
+            Semua ({data.stats.count})
+          </Button>
+        )}
+      </div>
+      {error ? (
+        <Failure error={error} retry={retry} />
+      ) : !data ? (
+        <Loading />
+      ) : !data.rows.length ? (
+        <small>Belum ada data.</small>
+      ) : (
+        data.rows.map((r: Row) => (
+          <button
+            key={r.id}
+            className="row linkrow"
+            onClick={() => open("detail", { kind, record: r })}
+          >
+            <span>{format(catalog, "action", r.action || r.imei || r.id)}</span>
+            <span>{r.date || r.createdAt?.slice(0, 10)}</span>
+            <b>
+              {r.total != null || r.amount != null
+                ? rupiah(r.total ?? r.amount)
+                : format(catalog, "status", r.status)}
+            </b>
+          </button>
+        ))
+      )}
+    </section>
+  );
+}
+export default function Detail({
+  kind,
+  record: r,
+}: {
+  kind: string;
+  record: Row;
+}) {
+  const { catalog, can, close, go, open } = useStore();
+  const admin = can("manage"),
+    op = can("operations");
+  const btn = (
+    action: string,
+    title: string,
+    danger = false,
+    extra: Row = {},
+  ) => (
+    <Button
+      size="sm"
+      variant={danger ? "danger" : "outline"}
+      onClick={() => open(action, { ...r, kind, ...extra })}
+    >
+      {title}
+    </Button>
+  );
+  const master = Object.hasOwn(masters, kind);
+  const unit = ["units", "overview", "aging"].includes(kind),
+    sale = ["sales", "profit", "outgoing"].includes(kind);
+  const salesOpen =
+    kind === "sales" && !["Cancelled", "Refunded"].includes(r.status);
+  const related: string[][] = unit
+    ? [
+        ["movements", "unit"],
+        ["warranties", "unit"],
+        ["returns", "unit"],
+      ]
+    : sale
+      ? [
+          ["payments", "sale"],
+          ["returns", "sale"],
+          ["warranties", "sale"],
+        ]
+      : kind === "customer"
+        ? ["sales", "payments", "returns", "warranties", "trades"].map((k) => [
+            k,
+            "customer",
+          ])
+        : kind === "supplier"
+          ? [
+              ["incoming", "supplier"],
+              ["units", "supplier"],
+            ]
+          : kind === "users"
+            ? [["audit", "staff"]]
+            : kind === "counts"
+              ? [["lines", "session"]]
+              : kind === "warranties"
+                ? [["claims", "record"]]
+                : kind === "incoming"
+                  ? [["received", "receipt"]]
+                  : [];
+  const keys = Array.from(new Set([...fields(kind), ...Object.keys(r)])).filter(
+    (k) =>
+      r[k] != null &&
+      r[k] !== "" &&
+      ![
+        "snapshot",
+        "version",
+        "checked",
+        "scans",
+        "unitVersion",
+        "photo",
+        "items",
+        "override",
+        "active",
+        "final",
+        "lastDate",
+        "line",
+      ].includes(k),
+  );
+  return (
+    <Modal title={reportNames[kind] || "Detail"} onClose={close} wide>
+      <div className="padded stack dialogScroll">
+        <div className="row">
+          <b>{r.name || r.id}</b>
+          {r.status && <Badge value={r.status} />}
+        </div>
+        <div className="tools">
+          {master && admin && btn("master", "Edit data")}
+          {kind === "users" &&
+            admin &&
+            btn("user", "Edit akun / reset kata sandi")}
+          {unit && op && r.status === "Available" && (
+            <>
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => go("pos", { q: r.imei })}
+              >
+                Jual unit
+              </Button>
+              {btn("reserve", "Reservasi", false, {
+                unit: r.id,
+                id: undefined,
+              })}
+              {admin && btn("editUnit", "Edit unit")}
+              {admin &&
+                r.receipt &&
+                r.version === 1 &&
+                btn("deleteUnit", "Batalkan unit", true)}
+            </>
+          )}
+          {unit && op && !["Sold", "Reserved"].includes(r.status) && (
+            <>
+              <Button
+                size="sm"
+                onClick={() => open("transfer", { units: [r.id] })}
+              >
+                Transfer
+              </Button>
+              <Button size="sm" onClick={() => open("adjust", { unit: r.id })}>
+                Koreksi stok
+              </Button>
+            </>
+          )}
+          {kind === "incoming" && admin && r.status === "Final" && (
+            <>
+              {btn("editReceipt", "Ubah catatan")}
+              {btn("cancelIn", "Batalkan penerimaan", true)}
+            </>
+          )}
+          {kind === "outgoing" && (
+            <Button onClick={() => go("sales", { q: r.id })}>
+              Lihat invoice
+            </Button>
+          )}
+          {kind === "sales" && (
+            <Exports kind="sales" filters={{}} invoice={r} />
+          )}
+          {salesOpen && op && (
+            <>
+              {r.balance > 0 && btn("payment", "Catat pembayaran")}
+              {btn("return", "Retur unit")}
+              {!r.returned && admin && btn("void", "Batalkan invoice", true)}
+            </>
+          )}
+          {kind === "counts" &&
+            r.status === "Draft" &&
+            op &&
+            btn("count", "Lanjutkan opname")}
+          {kind === "adjustments" && r.status === "Pending" && admin && (
+            <>
+              {btn("approve", "Setujui", false, { accept: true })}
+              {btn("approve", "Tolak", true, { accept: false })}
+            </>
+          )}
+          {kind === "reservations" && r.status === "Reserved" && op && (
+            <>
+              <Button
+                size="sm"
+                onClick={() => go("pos", { customer: r.customer, q: r.imei })}
+              >
+                Jual ke pemesan
+              </Button>
+              {btn("release", "Lepas reservasi", true)}
+            </>
+          )}
+          {kind === "returns" &&
+            r.status === "Pending" &&
+            admin &&
+            btn("acceptReturn", "Periksa dan setujui")}
+          {kind === "trades" &&
+            r.status === "Under Inspection" &&
+            admin &&
+            btn("acceptTrade", "Inspeksi dan terima")}
+          {kind === "warranties" &&
+            r.status === "Active" &&
+            op &&
+            btn("claim", "Catat klaim")}
+          {kind === "lines" && r.unit && r.difference !== 0 && op && (
+            <Button
+              onClick={() =>
+                open("adjust", { unit: r.unit, note: "Opname " + r.session })
+              }
+            >
+              Ajukan koreksi
+            </Button>
+          )}
+        </div>
+        {r.photo && (
+          <img src={"/api/photos/" + r.photo} className="detailPhoto" />
+        )}
+        <div className="details">
+          {keys.map((k) => (
+            <div key={k} className={typeof r[k] === "object" ? "full" : ""}>
+              <small>{labels[k] || k}</small>
+              {typeof r[k] === "object" ? (
+                <pre>{JSON.stringify(r[k], null, 2)}</pre>
+              ) : (
+                <span>{format(catalog, k, r[k])}</span>
+              )}
+            </div>
+          ))}
+        </div>
+        {r.items?.map((i: Row) => (
+          <div className="row lineitem" key={i.imei}>
+            <div>
+              <b>
+                {i.label || catalog.names[i.model]}{" "}
+                {i.returned ? "· Retur" : ""}
+              </b>
+              <small>{[i.imei, i.imei2].filter(Boolean).join(" / ")}</small>
+            </div>
+            <b>{rupiah(i.price ?? i.cost)}</b>
+          </div>
+        ))}
+        {related.map(([k, v]) => (
+          <Related key={k} kind={k} params={v + "=" + r.id} />
+        ))}
+      </div>
+    </Modal>
+  );
+}

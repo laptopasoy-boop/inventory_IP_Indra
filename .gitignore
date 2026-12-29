@@ -1,0 +1,25 @@
+node_modules/
+dist/
+.wrangler/
+.local/
+.env*
+!.env.example
+.dev.vars*
+*.log
+*.sql.bak
+coverage/
+*.tsbuildinfo
+
+# Materi lokal dan data demo
+*.env
+*.zip
+*.sqlite*
+*.pem
+*.key
+/scripts/demo.mjs
+/scripts/client.mjs
+/DESIGN.md
+/docs/ALUR-ISTORE.md
+/docs/QA.md
+/tests/browser.mjs
+wrangler.production.jsonc
