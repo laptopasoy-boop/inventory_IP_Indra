@@ -1,6 +1,7 @@
-import { type Row, shortIMEI } from "../shared/meta";
-import { Choose, Field, Button, Photo, useStore } from "./lib";
-import { Plus, Trash2, Smartphone } from "lucide-react";
+import { useState } from "react";
+import { type Row, rupiah, shortIMEI } from "../shared/meta";
+import { MoneyInput, Choose, Field, Button, Photo, useStore } from "./lib";
+import { Copy, Plus, Trash2, Smartphone } from "lucide-react";
 export function UnitFields({
   d,
   onChange,
@@ -16,12 +17,26 @@ export function UnitFields({
 }) {
   const { catalog } = useStore();
   const set = (k: string, v: unknown) => onChange({ ...d, [k]: v });
+  const baseCost = d.baseCost ?? d.cost ?? 0;
+  const extraCost = d.extraCost ?? 0;
+  const totalCost = (Number(baseCost) || 0) + (Number(extraCost) || 0);
+  const setCostPart = (patch: Row) => {
+    const nextBase = Number(patch.baseCost ?? baseCost) || 0;
+    const nextExtra = Number(patch.extraCost ?? extraCost) || 0;
+    onChange({
+      ...d,
+      ...patch,
+      baseCost: nextBase,
+      extraCost: nextExtra,
+      cost: nextBase + nextExtra,
+    });
+  };
   const choice = (k: string, title: string, required = false) => (
-    <Field title={title}>
+    <Field title={title} required={required}>
       <Choose
         options={catalog.options[k]}
         value={d[k]}
-        placeholder={"Pilih " + title.toLowerCase().replace(" *", "")}
+        placeholder={"Pilih " + title.toLowerCase()}
         clear={!required}
         disabled={locked.includes(k)}
         onChange={(v) => set(k, v || null)}
@@ -30,21 +45,18 @@ export function UnitFields({
   );
   const amount = (k: string) => (
     <Field title={k}>
-      <input
-        type="number"
-        min={0}
+      <MoneyInput
         name={k}
         disabled={locked.includes(k)}
-        value={d[k] ?? ""}
-        placeholder="Rp 0"
-        onChange={(e) => set(k, e.target.valueAsNumber || 0)}
+        value={d[k]}
+        change={(v) => set(k, v)}
       />
     </Field>
   );
   return (
     <div className="unitGrid">
-      {choice("model", "Model *", true)}
-      {choice("color", "Warna *", true)}
+      {choice("model", "Model", true)}
+      {choice("color", "Warna", true)}
       <Field title="Status unit">
         <Choose
           options={["Transit", "Maintenance", "Available"]}
@@ -89,8 +101,41 @@ export function UnitFields({
           }
         />
       </Field>
-      {amount("cost")}
+      <Field title="baseCost">
+        <MoneyInput
+          name="baseCost"
+          disabled={locked.includes("cost")}
+          value={baseCost || undefined}
+          change={(v) => setCostPart({ baseCost: v })}
+        />
+      </Field>
+      <Field title="extraCost">
+        <MoneyInput
+          name="extraCost"
+          disabled={locked.includes("cost")}
+          value={extraCost || undefined}
+          change={(v) => setCostPart({ extraCost: v })}
+        />
+      </Field>
       {amount("recommended")}
+      <Field title="extraCostNote" full>
+        <input
+          name="extraCostNote"
+          placeholder="Contoh: ongkir, ganti baterai, servis, dus/aksesoris…"
+          value={d.extraCostNote || ""}
+          onChange={(e) => set("extraCostNote", e.target.value)}
+        />
+      </Field>
+      <div className="full totalCostBar">
+        <span>
+          Total Modal Barang{" "}
+          <small>
+            (Modal awal {rupiah(baseCost)} + Biaya tak terduga{" "}
+            {rupiah(extraCost)})
+          </small>
+        </span>
+        <strong>{rupiah(totalCost)}</strong>
+      </div>
       <details className="full extraFields">
         <summary>Lokasi, jenis, nomor seri & foto</summary>
         <div className="unitGrid">
@@ -126,6 +171,17 @@ export function Repeater({
   busy: (n: number) => void;
   dated: boolean;
 }) {
+  const [batch, write] = useState("");
+  const codes = batch
+    .trim()
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  const source = items.at(-1)!;
+  const limit = 50 - items.length;
+  const valid =
+    codes.length > 0 &&
+    codes.length <= limit &&
+    codes.every((x) => /^\d{4}$/.test(x));
   return (
     <div className="stack">
       {items.map((d, i) => (
@@ -134,6 +190,18 @@ export function Repeater({
             <h3>
               <Smartphone /> Unit {String(i + 1).padStart(2, "0")}
             </h3>
+            <Button
+              size="sm"
+              disabled={items.length >= 50}
+              onClick={() =>
+                change([
+                  ...items,
+                  { ...d, imei: null, serial: null, photo: undefined },
+                ])
+              }
+            >
+              <Copy /> Duplikat
+            </Button>
             {items.length > 1 ? (
               <Button
                 aria-label="Hapus unit"
@@ -161,6 +229,46 @@ export function Repeater({
       >
         <Plus /> Tambah unit
       </Button>
+      {limit > 0 && (
+        <details className="extraFields">
+          <summary>Tambah banyak unit serupa</summary>
+          <div className="stack">
+            <small>
+              Salin data unit terakhir tanpa foto dan nomor seri. Masukkan 4
+              digit IMEI per baris, maksimal {limit} unit tambahan.
+            </small>
+            <textarea
+              aria-label="Daftar IMEI tambahan"
+              rows={3}
+              value={batch}
+              placeholder={"1234\n5678"}
+              onChange={(e) => write(e.target.value)}
+            />
+            {codes.length > 0 && !valid && (
+              <small role="alert">
+                Periksa jumlah unit dan 4 digit tiap IMEI.
+              </small>
+            )}
+            <Button
+              disabled={!valid || !source.model || !source.color}
+              onClick={() => {
+                change([
+                  ...items,
+                  ...codes.map((imei) => ({
+                    ...source,
+                    imei,
+                    serial: null,
+                    photo: undefined,
+                  })),
+                ]);
+                write("");
+              }}
+            >
+              Tambah {codes.length} unit serupa
+            </Button>
+          </div>
+        </details>
+      )}
     </div>
   );
 }

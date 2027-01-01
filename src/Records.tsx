@@ -1,4 +1,12 @@
-import { useState } from "react";
+import {
+  InventoryBar,
+  Board,
+  UnitCell,
+  UnitMenu,
+  useInventory,
+} from "./Inventory";
+import { Modal } from "./lib";
+import { useState, Fragment, useEffect } from "react";
 import {
   ArrowUp,
   ArrowDown,
@@ -10,6 +18,8 @@ import {
   ArrowLeft,
   FileText,
   ArrowRightLeft,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 import { masters, states, type Row } from "../shared/meta";
 import {
@@ -89,12 +99,20 @@ export function Exports({
   invoice?: Row;
 }) {
   const { catalog, notify, can } = useStore(),
-    [busy, set] = useState(false);
+    [busy, set] = useState(false),
+    [preview, show] = useState("");
+  useEffect(
+    () => () => {
+      if (preview) URL.revokeObjectURL(preview);
+    },
+    [preview],
+  );
   async function download(type: string) {
     set(true);
     try {
       const { download } = await import("./download");
-      await download(kind, filters, type, catalog, invoice);
+      const url = await download(kind, filters, type, catalog, invoice);
+      if (url) show(url);
     } catch (e) {
       notify((e as Error).message);
     } finally {
@@ -112,11 +130,32 @@ export function Exports({
             variant="primary"
             size="sm"
             disabled={busy}
-            onClick={() => download("wa")}
+            onClick={() => download("preview")}
           >
-            Kirim invoice ke WhatsApp
+            Pratinjau & kirim WhatsApp
           </Button>
         )}
+      {preview && invoice && (
+        <Modal title="Pratinjau invoice" onClose={() => show("")} wide>
+          <iframe
+            className="invoicePreview"
+            title="Invoice PDF"
+            src={preview}
+          />
+          <div className="dialogFoot row">
+            <a href={preview} target="_blank" rel="noreferrer">
+              Buka PDF
+            </a>
+            <Button
+              disabled={busy}
+              variant="primary"
+              onClick={() => download("wa")}
+            >
+              Lanjut ke WhatsApp
+            </Button>
+          </div>
+        </Modal>
+      )}
       {(invoice ? ["pdf", "print"] : ["pdf", "csv"]).map((t) => (
         <Button key={t} disabled={busy} size="sm" onClick={() => download(t)}>
           <FileDown />
@@ -179,9 +218,12 @@ export default function Records({
   const fieldsShown = fields(kind).filter(
     (k) => k !== "profit" || can("finance"),
   );
-  const columns = report
-    ? fieldsShown
-    : fieldsShown.slice(0, kind === "units" ? 9 : kind === "returns" ? 9 : 8);
+  const v = useInventory(kind === "units" && !report && !embedded, fieldsShown);
+  const columns = v.active
+    ? fieldsShown.filter((k) => !v.hidden.includes(k))
+    : report
+      ? fieldsShown
+      : fieldsShown.slice(0, kind === "units" ? 9 : kind === "returns" ? 9 : 8);
   const multi = !report && kind === "units" && can("operations");
   const nominal = fieldsShown.filter(
     (k) => monetary.includes(k) && stats[k] !== undefined,
@@ -233,9 +275,9 @@ export default function Records({
     "profit",
   ].includes(kind);
   const title = master
-    ? "Master Data"
+    ? "Data Master"
     : kind === "units" && !report
-      ? "Inventory"
+      ? "Stok Unit"
       : label;
   const chooseStatus = (r: Row) =>
     ["Available", "Maintenance", "Damaged", "Under Inspection"].includes(
@@ -388,6 +430,22 @@ export default function Records({
           tersambung langsung ke bank.
         </p>
       )}
+      {(f.dueBefore || f.endBefore || f.settling || f.calendar) && (
+        <div className="row financeNote">
+          <span>
+            {f.dueBefore
+              ? "Tagihan sampai " + f.dueBefore
+              : f.endBefore
+                ? "Garansi berakhir sampai " + f.endBefore
+                : f.settling
+                  ? "Pencairan hari ini dan besok"
+                  : "Jadwal " + f.calendar}
+          </span>
+          <Button size="sm" onClick={() => go(kind)}>
+            Semua data
+          </Button>
+        </div>
+      )}
       <section className="panel records">
         <div className="tools filters">
           <SearchBox
@@ -425,6 +483,18 @@ export default function Records({
             ["units", "incoming", "counts"].includes(kind) &&
             data && <Exports kind={kind} filters={filters} />}
         </div>
+        {v.active && (
+          <InventoryBar
+            v={v}
+            filters={{ ...f, q }}
+            apply={(x) => {
+              set({ ...x, page: 1 });
+              search(x.q || "");
+              toggle(true);
+              select([]);
+            }}
+          />
+        )}
         {advanced && (
           <div className="filters moreFilters">
             {(scopes[kind] || "")
@@ -516,6 +586,8 @@ export default function Records({
                 : "Belum ada data untuk pilihan ini."
             }
           />
+        ) : v.active && v.view !== 0 ? (
+          <Board v={v} rows={rows} />
         ) : (
           <div className="scroll">
             <table>
@@ -567,55 +639,199 @@ export default function Records({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r, i) => (
-                  <tr
-                    key={r.id + i}
-                    onClick={() => open("detail", { kind, record: r })}
-                  >
-                    {multi && (
-                      <td onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          aria-label={"Pilih " + r.id}
-                          disabled={!chooseStatus(r)}
-                          checked={bulk.includes(r.id)}
-                          onChange={(e) =>
-                            select(
-                              e.target.checked
-                                ? [...bulk, r.id]
-                                : bulk.filter((key) => key !== r.id),
-                            )
-                          }
-                        />
-                      </td>
-                    )}
-                    {columns.map((k) => (
-                      <td
-                        key={k}
-                        className={monetary.includes(k) ? "amount" : ""}
-                      >
-                        {k === "status" ? (
-                          <Badge value={r.status} />
-                        ) : (
-                          <span title={format(catalog, k, r[k])}>
-                            {k === "model" && r.photo && (
-                              <img
-                                className="tiny"
-                                src={"/api/photos/" + r.photo}
-                              />
-                            )}
-                            {format(catalog, k, r[k])}
-                          </span>
+                {rows.map((r, i) => {
+                  const tr = (
+                    <tr
+                      key={r.id + i}
+                      onClick={() => open("detail", { kind, record: r })}
+                    >
+                      {multi && (
+                        <td onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={"Pilih " + r.id}
+                            disabled={!chooseStatus(r)}
+                            checked={bulk.includes(r.id)}
+                            onChange={(e) =>
+                              select(
+                                e.target.checked
+                                  ? [...bulk, r.id]
+                                  : bulk.filter((key) => key !== r.id),
+                              )
+                            }
+                          />
+                        </td>
+                      )}
+                      {columns.map((k) => (
+                        <td
+                          key={k}
+                          className={monetary.includes(k) ? "amount" : ""}
+                        >
+                          {(() => {
+                            const val =
+                              k === "status" ? (
+                                <Badge value={r.status} />
+                              ) : (
+                                <span title={format(catalog, k, r[k])}>
+                                  {k === "model" && r.photo && (
+                                    <img
+                                      className="tiny"
+                                      src={"/api/photos/" + r.photo}
+                                    />
+                                  )}
+                                  {format(catalog, k, r[k])}
+                                </span>
+                              );
+                            return v.active ? (
+                              <UnitCell r={r} k={k} v={v}>
+                                {val}
+                              </UnitCell>
+                            ) : (
+                              val
+                            );
+                          })()}
+                        </td>
+                      ))}
+                      <td className="rowActions">
+                        {v.active && (
+                          <button
+                            aria-label="Ringkasan unit"
+                            aria-expanded={v.expanded === r.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              v.expand(v.expanded === r.id ? "" : r.id);
+                            }}
+                          >
+                            <Plus />
+                          </button>
                         )}
+                        {!report &&
+                          can("manage") &&
+                          (() => {
+                            const editAct =
+                              ["sales", "outgoing", "profit"].includes(kind) &&
+                              !["Cancelled", "Refunded"].includes(r.status)
+                                ? "editSale"
+                                : kind === "incoming" && r.status === "Final"
+                                  ? "editReceipt"
+                                  : kind === "payments" &&
+                                      r.sale &&
+                                      r.amount > 0 &&
+                                      r.method &&
+                                      r.method !== "payment_methods-7" &&
+                                      r.status !== "Cancelled"
+                                    ? "editPayment"
+                                    : kind === "returns" &&
+                                        r.status !== "Cancelled"
+                                      ? "editReturn"
+                                      : kind === "trades" &&
+                                          r.status === "Under Inspection"
+                                        ? "editTrade"
+                                        : kind === "warranties" &&
+                                            ["Active", "Expired"].includes(
+                                              r.status,
+                                            )
+                                          ? "editWarranty"
+                                          : kind === "claims" &&
+                                              r.status !== "Cancelled"
+                                            ? "editClaim"
+                                            : "";
+                            const delAct =
+                              ["sales", "outgoing", "profit"].includes(kind) &&
+                              !["Cancelled", "Refunded"].includes(r.status) &&
+                              !r.returned
+                                ? "void"
+                                : kind === "incoming" && r.status === "Final"
+                                  ? "cancelIn"
+                                  : kind === "payments" &&
+                                      r.sale &&
+                                      r.amount > 0 &&
+                                      r.method &&
+                                      r.method !== "payment_methods-7" &&
+                                      r.status !== "Cancelled"
+                                    ? "cancelPayment"
+                                    : kind === "returns" &&
+                                        r.status !== "Cancelled" &&
+                                        r.status !== "Approved"
+                                      ? "cancelReturn"
+                                      : kind === "claims" &&
+                                          r.status !== "Cancelled"
+                                        ? "cancelClaim"
+                                        : "";
+                            return (
+                              <>
+                                {editAct && (
+                                  <button
+                                    type="button"
+                                    className="quickEdit"
+                                    title="Edit transaksi"
+                                    aria-label={"Edit " + r.id}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      open(editAct, { ...r, kind });
+                                    }}
+                                  >
+                                    <Pencil />
+                                  </button>
+                                )}
+                                {delAct && (
+                                  <button
+                                    type="button"
+                                    className="quickDelete"
+                                    title="Batalkan transaksi"
+                                    aria-label={"Batalkan " + r.id}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      open(delAct, { ...r, kind });
+                                    }}
+                                  >
+                                    <Trash2 />
+                                  </button>
+                                )}
+                              </>
+                            );
+                          })()}
+                        <button aria-label={"Detail " + r.id}>
+                          <ChevronRight />
+                        </button>
                       </td>
-                    ))}
-                    <td>
-                      <button aria-label={"Detail " + r.id}>
-                        <ChevronRight />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                    </tr>
+                  );
+                  return v.active ? (
+                    <Fragment key={r.id}>
+                      <UnitMenu r={r}>{tr}</UnitMenu>
+                      {v.expanded === r.id && (
+                        <tr>
+                          <td colSpan={columns.length + (multi ? 2 : 1)}>
+                            <div className="tools">
+                              {[
+                                "supplier",
+                                "location",
+                                "condition",
+                                "note",
+                              ].map((k) => (
+                                <span key={k}>
+                                  {labels[k]} · {format(catalog, k, r[k])}
+                                </span>
+                              ))}
+                              {can("operations") &&
+                                r.status === "Available" && (
+                                  <Button
+                                    size="sm"
+                                    onClick={() => go("pos", { q: r.id })}
+                                  >
+                                    Jual unit
+                                  </Button>
+                                )}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  ) : (
+                    tr
+                  );
+                })}
               </tbody>
             </table>
           </div>

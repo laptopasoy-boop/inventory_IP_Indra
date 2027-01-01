@@ -1,59 +1,201 @@
 import { useEffect, useState, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { motion } from "motion/react";
+import {
+  AnimatePresence,
+  MotionConfig,
+  motion,
+} from "motion/react";
 import {
   Eye,
   EyeOff,
   ArrowRight,
-  ArrowUpRight,
-  Package,
-  ChartNoAxesCombined,
   LoaderCircle,
+  Check,
+  AlertTriangle,
+  User,
+  Lock,
+  ShoppingBag,
+  Smartphone,
 } from "lucide-react";
 import { Button, Failure, api, type Row } from "./lib";
 import "@fontsource-variable/inter";
 import "./styles.css";
+import "./interactions.css";
+
 const workspace = () => import("./Workspace");
 const Workspace = lazy(workspace);
+
+function AmbientWaves() {
+  return (
+    <div className="loginWaves" aria-hidden="true">
+      <svg
+        className="waveTop"
+        viewBox="0 0 900 420"
+        fill="none"
+        preserveAspectRatio="none"
+      >
+        <defs>
+          <linearGradient id="blueRibbon1" x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#1d4ed8" stopOpacity="0" />
+            <stop offset="45%" stopColor="#2563eb" stopOpacity="0.65" />
+            <stop offset="80%" stopColor="#38bdf8" stopOpacity="0.95" />
+            <stop offset="100%" stopColor="#bae6fd" stopOpacity="0.9" />
+          </linearGradient>
+          <filter id="glowBlue" x="-20%" y="-20%" width="140%" height="140%">
+            <feGaussianBlur stdDeviation="14" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        </defs>
+        <motion.path
+          d="M 180 340 C 390 280, 620 210, 880 -20"
+          stroke="url(#blueRibbon1)"
+          strokeWidth="6"
+          filter="url(#glowBlue)"
+          initial={{ pathLength: 0, opacity: 0 }}
+          animate={{ pathLength: 1, opacity: 1 }}
+          transition={{ duration: 1.1, ease: [0.22, 1, 0.36, 1] }}
+        />
+        <motion.path
+          d="M 240 370 C 460 300, 670 230, 910 20"
+          stroke="url(#blueRibbon1)"
+          strokeWidth="2"
+          strokeOpacity="0.55"
+          initial={{ pathLength: 0, opacity: 0 }}
+          animate={{ pathLength: 1, opacity: 0.7 }}
+          transition={{ duration: 1.3, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+        />
+      </svg>
+      <svg
+        className="waveBottom"
+        viewBox="0 0 700 320"
+        fill="none"
+        preserveAspectRatio="none"
+      >
+        <defs>
+          <linearGradient id="blueRibbon2" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.95" />
+            <stop offset="55%" stopColor="#2563eb" stopOpacity="0.6" />
+            <stop offset="100%" stopColor="#1d4ed8" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <motion.path
+          d="M -40 40 C 90 150, 220 230, 420 330"
+          stroke="url(#blueRibbon2)"
+          strokeWidth="5"
+          filter="url(#glowBlue)"
+          initial={{ pathLength: 0, opacity: 0 }}
+          animate={{ pathLength: 1, opacity: 1 }}
+          transition={{ duration: 1.15, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+        />
+      </svg>
+    </div>
+  );
+}
+
 function Splash({ percent, text }: { percent: number; text: string }) {
   return (
     <motion.div
+      key="splash"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      className="splash"
+      exit={{ opacity: 0, scale: 0.98 }}
+      transition={{ duration: 0.22 }}
+      className="splash obsidianSplash"
     >
-      <div>
+      <AmbientWaves />
+      <div className="splashBox">
         <div className="brand">
-          <img src="/mark.svg" /> iStore
+          <motion.span
+            layoutId="brand-mark"
+            className="brandBadge"
+            animate={{ scale: [1, 1.06, 1] }}
+            transition={{
+              scale: { duration: 1.4, repeat: Infinity, ease: "easeInOut" },
+              layout: { type: "spring", stiffness: 340, damping: 28 },
+            }}
+          >
+            <Smartphone />
+          </motion.span>
+          <motion.span layoutId="brand-text">iStore</motion.span>
         </div>
-        <div className="track">
-          <motion.i animate={{ width: percent + "%" }} />
+        <div className="track obsidianTrack">
+          <motion.i
+            initial={{ width: "0%" }}
+            animate={{ width: percent + "%" }}
+            transition={{ type: "spring", stiffness: 120, damping: 22 }}
+          />
         </div>
         <div className="row">
           <small>{text}</small>
-          <small>{percent}%</small>
+          <small style={{ fontVariantNumeric: "tabular-nums" }}>
+            {percent}%
+          </small>
         </div>
       </div>
     </motion.div>
   );
 }
+
 function Login({ done }: { done: () => Promise<void> }) {
   const [error, fail] = useState(""),
     [show, reveal] = useState(false),
-    [busy, set] = useState(false);
+    [status, setStatus] = useState<"idle" | "busy" | "ok">("idle"),
+    [caps, setCaps] = useState(false),
+    [shake, bump] = useState(0);
+
+  const busy = status !== "idle";
+
   return (
-    <main className="login">
-      <div className="entry">
-        <div className="brand">
-          <img src="/mark.svg" />
-          iStore
+    <motion.main
+      key="login"
+      className="obsidianLogin"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+    >
+      <AmbientWaves />
+
+      <div className="loginTopBrand">
+        <motion.span
+          layoutId="brand-mark"
+          className="brandBadge"
+          transition={{ type: "spring", stiffness: 340, damping: 28 }}
+        >
+          <Smartphone />
+        </motion.span>
+        <div>
+          <motion.strong layoutId="brand-text">iStore</motion.strong>
+          <small>Inventory &amp; Sales</small>
         </div>
+      </div>
+
+      <section className="loginGlass">
+        <div className="loginVisual">
+          <div className="phoneGlow" aria-hidden="true" />
+          <img
+            src="/iphone-hero.png"
+            alt="iStore iPhone Pro"
+            className="phoneHero"
+          />
+          <div className="visualCaption">
+            <span>Satu IMEI, satu riwayat</span>
+            <small>Lacak stok, penjualan &amp; garansi iPhone</small>
+          </div>
+        </div>
+
+        <div className="loginDivider" aria-hidden="true" />
+
         <form
+          className="loginForm"
           onSubmit={async (e) => {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
             if (busy) return;
-            set(true);
+            setStatus("busy");
             fail("");
             try {
               await api("login", {
@@ -61,155 +203,174 @@ function Login({ done }: { done: () => Promise<void> }) {
                 password: f.get("password"),
                 remember: f.has("remember"),
               });
+              setStatus("ok");
+              await new Promise((r) => setTimeout(r, 340));
               await done();
             } catch (e) {
+              setStatus("idle");
               fail((e as Error).message);
-            } finally {
-              set(false);
+              bump((n) => n + 1);
             }
           }}
         >
-          <h1>Selamat datang</h1>
-          <p>Masuk untuk mengelola stok dan penjualan toko.</p>
-          <label>
-            Username
+          <span className="loginPill">
+            <ShoppingBag /> iStore
+          </span>
+          <h1>Selamat Datang</h1>
+          <p>
+            Masuk ke akun Anda untuk mengelola stok, transaksi penjualan, dan
+            laporan toko.
+          </p>
+
+          <div className="glassField">
+            <User className="fieldIcon" />
             <input
               name="username"
               placeholder="Username Anda"
               autoComplete="username"
+              aria-label="Username"
               required
               minLength={3}
             />
-          </label>
-          <label>
-            Kata sandi
-            <div className="pass">
+          </div>
+
+          <div className="glassFieldWrap">
+            <div className="glassField">
+              <Lock className="fieldIcon" />
               <input
                 name="password"
                 type={show ? "text" : "password"}
-                placeholder="Kata sandi Anda"
+                placeholder="Kata sandi"
                 autoComplete="current-password"
+                aria-label="Kata sandi"
                 required
+                onKeyUp={(e) => setCaps(e.getModifierState("CapsLock"))}
+                onKeyDown={(e) => setCaps(e.getModifierState("CapsLock"))}
               />
-              <Button
-                variant="ghost"
-                size="icon"
+              <button
+                type="button"
+                className="eyeToggle"
                 aria-label="Tampilkan atau sembunyikan kata sandi"
                 onClick={() => reveal(!show)}
               >
                 {show ? <EyeOff /> : <Eye />}
-              </Button>
+              </button>
             </div>
-          </label>
-          <label className="remember">
-            <input type="checkbox" name="remember" /> Ingat saya selama 7 hari
-          </label>
-          {error && <Failure error={error} />}
-          <Button type="submit" variant="primary" disabled={busy}>
-            {busy ? (
-              <>
-                <LoaderCircle className="animate-spin" />
-                Memeriksa akun…
-              </>
-            ) : (
-              <>
-                Masuk
-                <ArrowRight />
-              </>
-            )}
-          </Button>
-        </form>
-        <small>iStore &nbsp; / &nbsp; Inventory & Sales</small>
-      </div>
-      <div className="showcase">
-        <motion.div
-          className="showInner"
-          initial={{ y: 10, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-        >
-          <div className="sample">
-            <div className="row">
-              <span className="flex gap-2 items-center">
-                <ChartNoAxesCombined /> Penjualan bulan ini
-              </span>
-              <span className="sampletag">Ilustrasi</span>
-            </div>
-            <div className="samplePrice">Rp248.500.000</div>
-            <svg
-              viewBox="0 0 440 154"
-              className="curve"
-              preserveAspectRatio="none"
-            >
-              <defs>
-                <linearGradient id="fill" x1="0" x2="0" y1="0" y2="1">
-                  <stop stopColor="#13a77b" stopOpacity=".22" />
-                  <stop offset="1" stopColor="#13a77b" stopOpacity=".01" />
-                </linearGradient>
-              </defs>
-              {[20, 60, 100, 140].map((y) => (
-                <path
-                  key={y}
-                  d={"M0 " + y + "H440"}
-                  stroke="#e0e9e5"
-                  strokeDasharray="4 4"
-                />
-              ))}
-              <path
-                d="M0 135Q23 133 40 108T80 102T127 92T166 69T218 75T259 63T302 48T352 39T395 31T440 8V154H0Z"
-                fill="url(#fill)"
-              />
-              <path
-                d="M0 135Q23 133 40 108T80 102T127 92T166 69T218 75T259 63T302 48T352 39T395 31T440 8"
-                fill="none"
-                stroke="#00855d"
-                strokeWidth="3"
-              />
-            </svg>
-            <div className="row text-xs text-slate-500">
-              <span>01 Des</span>
-              <span>08 Des</span>
-              <span>15 Des</span>
-              <span>22 Des</span>
-              <span>31 Des</span>
-            </div>
-            <div className="sampleStock">
-              <Package />
-              <div>
-                <small>Stok tersedia</small>
-                <strong>86 unit</strong>
-              </div>
-              <ArrowUpRight />
-            </div>
+            <AnimatePresence>
+              {caps && (
+                <motion.small
+                  className="capsWarn"
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.14 }}
+                >
+                  <AlertTriangle /> Caps Lock aktif
+                </motion.small>
+              )}
+            </AnimatePresence>
           </div>
-          <h2>Satu IMEI, satu riwayat.</h2>
-          <p>
-            Lacak setiap iPhone sejak diterima dari pemasok sampai terjual dan
-            masuk masa garansi.
-          </p>
-        </motion.div>
-      </div>
-    </main>
+
+          <div className="loginMeta">
+            <label className="remember">
+              <input type="checkbox" name="remember" /> Ingat saya selama 7 hari
+            </label>
+          </div>
+
+          <AnimatePresence mode="wait">
+            {error && (
+              <motion.div
+                key={shake}
+                initial={{ opacity: 0, x: -6 }}
+                animate={{ opacity: 1, x: [0, -6, 6, -4, 4, 0] }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.32 }}
+              >
+                <Failure error={error} />
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <Button
+            type="submit"
+            variant="primary"
+            className="loginSubmit"
+            disabled={busy}
+          >
+            <AnimatePresence mode="wait" initial={false}>
+              {status === "busy" ? (
+                <motion.span
+                  key="busy"
+                  className="btnState"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.14 }}
+                >
+                  <LoaderCircle className="animate-spin" />
+                  Memeriksa akun…
+                </motion.span>
+              ) : status === "ok" ? (
+                <motion.span
+                  key="ok"
+                  className="btnState"
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16 }}
+                >
+                  <Check />
+                  Berhasil masuk
+                </motion.span>
+              ) : (
+                <motion.span
+                  key="idle"
+                  className="btnState"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.14 }}
+                >
+                  Login
+                  <ArrowRight />
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </Button>
+
+          <div className="loginFoot">
+            iStore Retail Workspace &middot; Akses kasir &amp; gudang
+          </div>
+        </form>
+      </section>
+    </motion.main>
   );
 }
+
 function App() {
   const [stage, step] = useState(0),
     [progress, mark] = useState(0),
     [error, fail] = useState(""),
     [data, set] = useState<Row>();
-  async function enter() {
+  async function enter(fromLogin = false) {
     step(2);
-    mark(0);
+    mark(fromLogin ? 18 : 25);
     try {
+      const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const minLoad = fromLogin ? wait(760) : Promise.resolve();
       const [catalog] = await Promise.all([
         api("catalog").then((d) => {
-          mark((p) => p + 65);
+          mark((p) => Math.max(p, 68));
           return d;
         }),
-        workspace().then(() => mark((p) => p + 35)),
+        workspace().then(() => mark((p) => Math.max(p, 88))),
+        minLoad,
       ]);
+      mark(100);
       set(catalog);
       step(3);
-      requestAnimationFrame(() => requestAnimationFrame(() => step(4)));
+      await wait(fromLogin ? 220 : 60);
+      step(4);
     } catch (e) {
       fail((e as Error).message);
     }
@@ -222,7 +383,7 @@ function App() {
   useEffect(() => {
     mark(20);
     api("session")
-      .then(enter)
+      .then(() => enter(false))
       .catch((e) => {
         if (e.message.includes("Masuk untuk")) {
           mark(100);
@@ -234,29 +395,46 @@ function App() {
   }, []);
   if (error)
     return (
-      <div className="splash">
+      <div className="splash obsidianSplash">
         <Failure error={error} retry={() => location.reload()} />
       </div>
     );
-  if (stage === 1) return <Login done={enter} />;
   const loader = (
     <Splash
       percent={progress}
       text={
         stage === 0
-          ? "Memeriksa sesi"
+          ? "Memeriksa sesi…"
           : stage === 2
-            ? "Memuat ruang kerja"
-            : "Siap"
+            ? progress < 60
+              ? "Memuat katalog & stok…"
+              : "Menyiapkan ruang kerja…"
+            : "Siap!"
       }
     />
   );
-  return stage === 4 && data ? (
-    <Suspense fallback={loader}>
-      <Workspace initial={data} exit={exit} />
-    </Suspense>
-  ) : (
-    loader
+  return (
+    <MotionConfig reducedMotion="user">
+      <AnimatePresence mode="wait">
+        {stage === 1 ? (
+          <Login key="login" done={() => enter(true)} />
+        ) : stage === 4 && data ? (
+          <motion.div
+            key="workspace"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22 }}
+          >
+            <Suspense fallback={loader}>
+              <Workspace initial={data} exit={exit} />
+            </Suspense>
+          </motion.div>
+        ) : (
+          loader
+        )}
+      </AnimatePresence>
+    </MotionConfig>
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);

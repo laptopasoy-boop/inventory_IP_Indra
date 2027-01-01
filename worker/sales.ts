@@ -36,6 +36,7 @@ const warrantyEnd = z.iso.date().optional();
 const saleSchema = z.object({
   ...buyer.shape,
   date,
+  due: z.iso.date().optional(),
   note: text,
   fees: money.default(0),
   discount: money.default(0),
@@ -94,6 +95,7 @@ async function pay(
 async function checkout(tx: Tx, p: Row) {
   const d = saleSchema.parse(p),
     key = uid("inv");
+  ensure(!d.due || d.due >= d.date, "Jatuh tempo sebelum tanggal penjualan.");
   ensure(
     new Set(d.items.map((x) => x.unit)).size === d.items.length,
     "Unit sudah ada di keranjang.",
@@ -151,6 +153,7 @@ async function checkout(tx: Tx, p: Row) {
     note: d.note,
     paid,
     balance: summary.total - paid,
+    due: summary.total > paid ? d.due : undefined,
     refund: 0,
     trade,
   };
@@ -356,9 +359,139 @@ export async function sales(tx: Tx, p: Row): Promise<Row> {
   if (a === "editSale") {
     const s = await tx.get("sales", p.id, p.version);
     ensure(s.status !== "Cancelled", "Invoice dibatalkan.");
-    const changes = { ...buyer.parse(p), note: text.parse(p.note) };
-    tx.put("sales", s.id, s.status, { ...s, ...changes }, s);
+    const day = p.date === undefined ? s.date : date.parse(p.date);
+    const due =
+      p.due === undefined ? s.due : z.iso.date().nullable().parse(p.due);
+    ensure(!due || due >= day, "Jatuh tempo sebelum tanggal penjualan.");
+    const customer = buyer.parse(p);
+    const note = text.parse(p.note);
+    const hasItems = Array.isArray(p.items);
+    const nextDiscount =
+      p.discount === undefined ? (s.discount ?? 0) : money.parse(p.discount);
+    const nextFees =
+      p.fees === undefined ? (s.fees ?? 0) : money.parse(p.fees);
+    const financialChanged =
+      hasItems ||
+      nextDiscount !== (s.discount ?? 0) ||
+      nextFees !== (s.fees ?? 0);
+    let nextData: Row = {
+      ...s,
+      ...customer,
+      date: day,
+      note,
+      due,
+    };
+    let nextStatus = s.status;
+    if (financialChanged) {
+      ensure(
+        !s.returned && s.status !== "Refunded",
+        "Invoice dengan retur tidak bisa diubah nominalnya.",
+      );
+      const editedMap = new Map<string, Row>(
+        (hasItems ? p.items : []).map((it: Row) => [it.line || it.unit, it]),
+      );
+      const nextItems = s.items.map((item: Row) => {
+        const patchItem = editedMap.get(item.line) || editedMap.get(item.unit);
+        if (!patchItem) return item;
+        const price =
+          patchItem.price === undefined
+            ? item.price
+            : money.positive().parse(patchItem.price);
+        const end =
+          patchItem.end === undefined
+            ? item.end
+            : z.iso.date().or(z.literal("")).nullish().parse(patchItem.end) ||
+              undefined;
+        ensure(!end || end >= day, "Garansi berakhir sebelum tanggal jual.");
+        return { ...item, price, end };
+      });
+      const { portions, ...summary } = totals(
+        nextItems,
+        nextDiscount,
+        nextFees,
+      );
+      ensure(
+        s.paid <= summary.total,
+        "Total baru lebih kecil dari nominal yang sudah dibayar.",
+      );
+      const lines = nextItems.map((x: Row, i: number) => ({
+        ...x,
+        net: portions[i],
+      }));
+      nextStatus = paymentState(s.paid, summary.total);
+      nextData = {
+        ...nextData,
+        ...summary,
+        discount: nextDiscount,
+        fees: nextFees,
+        items: lines,
+        balance: summary.total - s.paid,
+        due: summary.total > s.paid ? due : undefined,
+      };
+    }
+    tx.put("sales", s.id, nextStatus, nextData, s);
+    const out = await tx.get("outgoing", s.id);
+    tx.put(
+      "outgoing",
+      s.id,
+      out.status,
+      { ...out, ...nextData, sale: s.id },
+      out,
+    );
+    for (const item of nextData.items) {
+      const linePatch = {
+        price: item.price,
+        net: item.net,
+        end: item.end,
+        date: day,
+        customerName: customer.customerName,
+        phone: customer.phone,
+      };
+      for (const k of ["sold", "shipped"]) {
+        const row = await tx.get(k, item.line);
+        tx.put(k, item.line, row.status, { ...row, ...linePatch }, row);
+      }
+      if (financialChanged) {
+        const hasWarranty = await tx
+          .q("SELECT id FROM warranty_records WHERE id=?", item.line)
+          .first();
+        if (hasWarranty) {
+          const w = await tx.get("warranties", item.line);
+          if (item.end)
+            tx.put(
+              "warranties",
+              w.id,
+              w.revoked ? "Cancelled" : "Active",
+              {
+                ...w,
+                end: item.end,
+                date: day,
+                customerName: customer.customerName,
+                phone: customer.phone,
+              },
+              w,
+            );
+          else
+            tx.put(
+              "warranties",
+              w.id,
+              "Cancelled",
+              { ...w, end: undefined, revoked: true },
+              w,
+            );
+        } else if (item.end) {
+          tx.put("warranties", item.line, "Active", {
+            ...item,
+            date: day,
+            sale: s.id,
+            customerName: customer.customerName,
+            phone: customer.phone,
+          });
+        }
+      }
+    }
     for (const k of ["warranties", "trades", "payments", "returns"]) {
+      if (k === "warranties" && financialChanged) continue;
       const links = await tx
         .q("SELECT id FROM " + table[k] + " WHERE sale_id=?", s.id)
         .all<Row>();
@@ -370,14 +503,14 @@ export async function sales(tx: Tx, p: Row): Promise<Row> {
           r.status,
           {
             ...r,
-            customerName: changes.customerName,
-            ...(k === "warranties" ? { phone: changes.phone } : {}),
+            customerName: customer.customerName,
+            ...(k === "warranties" ? { phone: customer.phone, date: day } : {}),
           },
           r,
         );
       }
     }
-    return { id: s.id };
+    return { id: s.id, amount: nextData.total - s.total };
   }
   if (a === "editWarranty") {
     const w = await tx.get("warranties", p.id, p.version),

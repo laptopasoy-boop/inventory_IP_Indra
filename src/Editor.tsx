@@ -8,6 +8,9 @@ import {
   Failure,
   Field,
   Modal,
+  MoneyInput,
+  readDraft,
+  useDraft,
   Photo,
   useStore,
   useRemote,
@@ -274,6 +277,8 @@ const titles: Record<string, string> = {
   count: "Pemeriksaan stok",
   return: "Retur penjualan",
   adjust: "Pengajuan koreksi",
+  editSale: "Edit transaksi penjualan",
+  editReceipt: "Edit penerimaan barang",
 };
 export default function Editor({
   action: a,
@@ -283,16 +288,21 @@ export default function Editor({
   row: Row;
 }) {
   const { catalog, close, open } = useStore();
+  const draftKey = "receive:" + catalog.user.id;
   const [d, set] = useState<Row>(() => {
+    const saved = a === "receive" && readDraft(draftKey);
+    if (saved) return saved;
     const data: Row = {
       ...r,
-      date: ["count", "editPayment", "editUnit", "editSale"].includes(a)
+      date: ["count", "editPayment", "editUnit", "editSale", "editReceipt"].includes(a)
         ? (r.date ?? today())
         : a === "receive"
           ? ""
           : today(),
       active: r.status !== "Inactive",
-      items: r.items || [{}],
+      items: r.items ? r.items.map((x: Row) => ({ ...x })) : [{}],
+      discount: r.discount ?? 0,
+      fees: r.fees ?? 0,
       role: r.role || "staff",
       scans: r.scans || [],
       checked: r.checked || [],
@@ -337,6 +347,7 @@ export default function Editor({
   });
   const [uploads, upload] = useState(0),
     { save, error, fail, busy } = useSubmit();
+  const draft = useDraft(draftKey, d, a === "receive");
   if (a === "detail") return <Detail kind={r.kind} record={r.record} />;
   const patch = (v: Row) => set((prev) => ({ ...prev, ...v })),
     pending = (n: number) => upload((v) => v + n);
@@ -347,6 +358,17 @@ export default function Editor({
     title = k,
     full = false,
   ) {
+    if (["refund", "opening"].includes(k))
+      return (
+        <Field title={title} full={full}>
+          <MoneyInput
+            name={k}
+            required={required}
+            value={d[k]}
+            change={(v) => patch({ [k]: v })}
+          />
+        </Field>
+      );
     return (
       <Field title={title} full={full}>
         <input
@@ -421,6 +443,15 @@ export default function Editor({
               {input("phone", "tel", false)}
               {input("address", "text", false, "address", true)}
             </>
+          )}
+          {a === "settings" && (
+            <Field title="Target omzet bulanan">
+              <MoneyInput
+                name="monthlyTarget"
+                value={d.monthlyTarget}
+                change={(monthlyTarget) => patch({ monthlyTarget })}
+              />
+            </Field>
           )}
           {d.kind === "account" &&
             input("opening", "number", false, "Saldo awal (Rp)")}
@@ -620,11 +651,126 @@ export default function Editor({
         </>
       );
       break;
-    case "editSale":
+    case "editSale": {
+      const canEditMoney = !r.returned && r.status !== "Refunded";
+      const items: Row[] = Array.isArray(d.items) ? d.items : [];
+      const subtotal = items.reduce(
+        (sum: number, it: Row) => sum + (Number(it.price) || 0),
+        0,
+      );
+      const discount = Number(d.discount) || 0;
+      const fees = Number(d.fees) || 0;
+      const total = canEditMoney
+        ? Math.max(0, subtotal - discount + fees)
+        : r.total;
+      const balance = Math.max(0, total - (r.paid || 0));
       body = (
         <>
           {input("customerName")}
           {input("phone", "tel")}
+          {input("date", "date", true, "Tanggal transaksi")}
+          {balance > 0 && (
+            <Field title="Jatuh tempo cicilan">
+              <input
+                type="date"
+                name="due"
+                min={d.date || r.date}
+                value={d.due || ""}
+                onChange={(e) => patch({ due: e.target.value || null })}
+              />
+            </Field>
+          )}
+          {canEditMoney && (
+            <>
+              <Field title="Diskon (Rp)">
+                <MoneyInput
+                  name="discount"
+                  value={d.discount}
+                  change={(v) => patch({ discount: v || 0 })}
+                />
+              </Field>
+              <Field title="Biaya tambahan (Rp)">
+                <MoneyInput
+                  name="fees"
+                  value={d.fees}
+                  change={(v) => patch({ fees: v || 0 })}
+                />
+              </Field>
+              <div className="full stack">
+                <h3>Item transaksi</h3>
+                {items.map((it: Row, idx: number) => (
+                  <div className="unitBlock stack" key={it.line || it.unit || idx}>
+                    <div className="row">
+                      <b>
+                        {it.label || catalog.names[it.model] || it.unit}
+                      </b>
+                      <small>{shortIMEI(it.imei) || it.unit}</small>
+                    </div>
+                    <div className="formgrid">
+                      <Field title="Harga jual (Rp)">
+                        <MoneyInput
+                          name={"price-" + idx}
+                          required
+                          value={it.price}
+                          change={(v) =>
+                            patch({
+                              items: items.map((x: Row, i: number) =>
+                                i === idx ? { ...x, price: v } : x,
+                              ),
+                            })
+                          }
+                        />
+                      </Field>
+                      <Field title="Garansi sampai">
+                        <input
+                          type="date"
+                          min={d.date || r.date}
+                          value={it.end || ""}
+                          onChange={(e) =>
+                            patch({
+                              items: items.map((x: Row, i: number) =>
+                                i === idx
+                                  ? { ...x, end: e.target.value || "" }
+                                  : x,
+                              ),
+                            })
+                          }
+                        />
+                      </Field>
+                    </div>
+                  </div>
+                ))}
+                <div className="summaryItems stack">
+                  <div className="row">
+                    <span>Subtotal</span>
+                    <b>{rupiah(subtotal)}</b>
+                  </div>
+                  <div className="row">
+                    <span>Total transaksi baru</span>
+                    <b>{rupiah(total)}</b>
+                  </div>
+                  <div className="row">
+                    <span>Sudah dibayar</span>
+                    <b>{rupiah(r.paid || 0)}</b>
+                  </div>
+                  <div className="row">
+                    <span>Sisa tagihan</span>
+                    <b>{rupiah(balance)}</b>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+          {note}
+        </>
+      );
+      break;
+    }
+    case "editReceipt":
+      body = (
+        <>
+          {input("date", "date", false, "Tanggal masuk barang")}
+          {select("supplier")}
           {note}
         </>
       );
@@ -766,7 +912,9 @@ export default function Editor({
   return (
     <Modal
       title={titles[a] || a}
-      wide={["receive", "editUnit", "count", "acceptTrade"].includes(a)}
+      wide={["receive", "editUnit", "count", "acceptTrade", "editSale"].includes(
+        a,
+      )}
       onClose={() => {
         if (!block) close();
       }}
@@ -787,14 +935,25 @@ export default function Editor({
           )
             return;
           const data: Row = { ...d, final };
-          if (a !== "receive") delete data.items;
+          if (a !== "receive" && a !== "editSale") delete data.items;
+          if (a === "editSale" && (r.returned || r.status === "Refunded")) {
+            delete data.items;
+            delete data.discount;
+            delete data.fees;
+          }
           if (a === "receive" && d.items.some((x: Row) => !x.model || !x.color))
             return fail("Isi model dan warna setiap unit.");
           if (a === "supplierReturn" && (!d.unit || !d.supplier))
             return fail("Pilih unit dan supplier.");
           if (a === "acceptTrade" && !d.color)
             return fail("Pilih warna HP lama.");
-          save(a, data);
+          save(
+            a,
+            data,
+            a === "receive"
+              ? () => sessionStorage.removeItem(draftKey)
+              : undefined,
+          );
         }}
       >
         <div className="padded dialogScroll">
@@ -803,6 +962,23 @@ export default function Editor({
         <div className="dialogFoot">
           {error && <Failure error={error} />}
           <div className="end">
+            {a === "receive" && (
+              <>
+                <small>{draft}</small>
+                <Button
+                  disabled={block}
+                  variant="ghost"
+                  onClick={() => {
+                    if (confirm("Hapus draf penerimaan?")) {
+                      sessionStorage.removeItem(draftKey);
+                      close();
+                    }
+                  }}
+                >
+                  Buang draf
+                </Button>
+              </>
+            )}
             <Button disabled={block} onClick={close}>
               Batal
             </Button>

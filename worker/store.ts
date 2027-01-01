@@ -80,32 +80,45 @@ export const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
 export const imei = z
   .string()
   .regex(/^(?:\d{4}|\d{15})$/, "Gunakan 4 digit terakhir IMEI");
-export const unitSchema = z.object({
-  model: id,
-  color: id,
-  capacity: id.nullish(),
-  type: id.nullish(),
-  condition: id.nullish(),
-  imei: imei.nullish(),
-  imei2: z
-    .string()
-    .regex(/^\d{15}$/)
-    .nullish(),
-  serial: z.string().trim().min(1).max(80).nullish(),
-  battery: z.number().int().min(0).max(100).nullish(),
-  cost: money.default(0),
-  recommended: money.default(0),
-  location: id.nullish(),
-  stage: z.enum(["Transit", "Maintenance", "Available"]).optional(),
-  note: text,
-  photo,
-});
+export const unitSchema = z
+  .object({
+    model: id,
+    color: id,
+    capacity: id.nullish(),
+    type: id.nullish(),
+    condition: id.nullish(),
+    imei: imei.nullish(),
+    imei2: z
+      .string()
+      .regex(/^\d{15}$/)
+      .nullish(),
+    serial: z.string().trim().min(1).max(80).nullish(),
+    battery: z.number().int().min(0).max(100).nullish(),
+    baseCost: money.optional(),
+    extraCost: money.default(0),
+    extraCostNote: text,
+    cost: money.default(0),
+    recommended: money.default(0),
+    location: id.nullish(),
+    stage: z.enum(["Transit", "Maintenance", "Available"]).optional(),
+    note: text,
+    photo,
+  })
+  .transform((d) => {
+    const baseCost = d.baseCost ?? d.cost;
+    const extraCost = d.extraCost ?? 0;
+    const total = baseCost + extraCost;
+    if (!Number.isSafeInteger(total))
+      throw new RangeError("Total modal terlalu besar.");
+    return { ...d, baseCost, extraCost, cost: total };
+  });
 export const metaSchema = z.object({
   name,
   phone: z.string().max(30).default(""),
   address: text,
   note: text,
   opening: money.optional(),
+  monthlyTarget: money.optional(),
   delay: z.number().int().min(0).max(365).optional(),
   account: id.nullish(),
   active: z.boolean().default(true),

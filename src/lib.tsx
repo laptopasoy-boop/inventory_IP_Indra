@@ -107,18 +107,20 @@ export function Modal({
   children,
   onClose,
   wide = false,
+  className = "",
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  className?: string;
 }) {
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="overlay" />
         <Dialog.Content
-          className={"dialog " + (wide ? "wide" : "")}
+          className={"dialog " + (wide ? "wide" : "") + " " + className}
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => e.preventDefault()}
           onPointerDownOutside={(e) => e.preventDefault()}
@@ -150,7 +152,7 @@ export function Empty({ text = "Belum ada data" }: { text?: string }) {
 }
 export function Loading() {
   return (
-    <div className="loading" role="status">
+    <div className="loading shimmer" role="status">
       <LoaderCircle className="animate-spin" /> Memuat data…
     </div>
   );
@@ -208,7 +210,17 @@ export function format(c: Row, k: string, v: any): string {
   if (k === "action") return actions[v] || String(v);
   if (["status", "target", "previous"].includes(k))
     return statuses[v] || String(v);
-  if (["date", "settles", "end", "until", "lastDate", "cancelDate"].includes(k))
+  if (
+    [
+      "date",
+      "due",
+      "settles",
+      "end",
+      "until",
+      "lastDate",
+      "cancelDate",
+    ].includes(k)
+  )
     return asDate(v);
   if (k === "battery") return v + "%";
   if (typeof v === "boolean") return v ? "Ya" : "Tidak";
@@ -374,13 +386,19 @@ export function Field({
   title,
   children,
   full = false,
+  required = false,
 }: {
   title: string;
   children: ReactNode;
   full?: boolean;
+  required?: boolean;
 }) {
   return (
-    <div className={"field " + (full ? "full" : "")}>
+    <div
+      className={
+        "field " + (full ? "full " : "") + (required ? "isRequired" : "")
+      }
+    >
       <span>{labels[title] || title}</span>
       {children}
     </div>
@@ -525,4 +543,82 @@ export function Photo({
       />
     </div>
   );
+}
+
+export function MoneyInput({
+  value,
+  change,
+  name,
+  disabled,
+  required = false,
+}: {
+  value?: number;
+  change: (value: number | undefined) => void;
+  name: string;
+  disabled?: boolean;
+  required?: boolean;
+}) {
+  return (
+    <input
+      name={name}
+      inputMode="numeric"
+      placeholder="Rp 0"
+      required={required}
+      disabled={disabled}
+      value={value == null ? "" : "Rp " + value.toLocaleString("id-ID")}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => {
+        const el = e.target,
+          digits = el.value.replace(/\D/g, "").slice(0, 14),
+          right = el.value
+            .slice(el.selectionStart ?? el.value.length)
+            .replace(/\D/g, "").length;
+        el.setCustomValidity(
+          Number(digits) > 100000000000
+            ? "Nominal maksimal Rp100.000.000.000."
+            : "",
+        );
+        change(digits ? Number(digits) : undefined);
+        requestAnimationFrame(() => {
+          if (document.activeElement !== el) return;
+          let i = el.value.length,
+            n = right;
+          while (i > 0 && n > 0) {
+            if (/\d/.test(el.value[--i])) n--;
+          }
+          el.setSelectionRange(i, i);
+        });
+      }}
+    />
+  );
+}
+export function readDraft(key: string) {
+  try {
+    const d = JSON.parse(sessionStorage.getItem(key) || "null");
+    if (d && Date.now() - d.saved < 86400000) return d.data;
+  } catch {}
+}
+export function useDraft(
+  key: string,
+  data: Row,
+  active: boolean,
+  clearEmpty = false,
+) {
+  const [status, set] = useState("");
+  useEffect(() => {
+    if (!active) {
+      if (clearEmpty) {
+        sessionStorage.removeItem(key);
+        set("");
+      }
+      return;
+    }
+    try {
+      sessionStorage.setItem(key, JSON.stringify({ data, saved: Date.now() }));
+      set("Draf tersimpan di tab ini");
+    } catch {
+      set("Draf tidak bisa disimpan");
+    }
+  }, [key, data, active, clearEmpty]);
+  return status;
 }

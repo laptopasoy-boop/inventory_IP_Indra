@@ -1,17 +1,17 @@
 import { masters, days, today } from "./meta.ts";
 export const reportNames: Record<string, string> = {
-  units: "Inventory",
+  units: "Stok Unit",
   account: "Rekening & kas",
-  overview: "Stock Overview",
+  overview: "Ringkasan Stok",
   incoming: "Barang masuk",
   outgoing: "Barang keluar",
   sales: "Penjualan",
   payments: "Pembayaran",
   profit: "Laba kotor",
-  counts: "Stock Opname",
+  counts: "Opname Stok",
   lines: "Detail opname",
-  adjustments: "Stock Adjustment",
-  transfers: "Stock Transfer",
+  adjustments: "Koreksi Stok",
+  transfers: "Transfer Stok",
   returns: "Retur",
   trades: "Tukar tambah",
   warranties: "Garansi",
@@ -21,7 +21,7 @@ export const reportNames: Record<string, string> = {
   cancelled: "Pembatalan transaksi",
   supplier: "Supplier",
   users: "Pengguna",
-  audit: "Audit log",
+  audit: "Riwayat Audit",
   ...Object.fromEntries(
     Object.entries(masters)
       .filter(([k]) => !["account", "customer", "supplier"].includes(k))
@@ -42,6 +42,7 @@ export const labels: Record<string, string> = {
   stage: "Status unit",
   id: "Nomor",
   name: "Nama",
+  due: "Jatuh tempo",
   date: "Tanggal",
   note: "Catatan",
   phone: "Telepon",
@@ -50,7 +51,10 @@ export const labels: Record<string, string> = {
   imei: "IMEI",
   imei2: "IMEI 2",
   battery: "Baterai (%)",
-  cost: "Modal",
+  baseCost: "Modal awal",
+  extraCost: "Biaya tak terduga",
+  extraCostNote: "Rincian biaya tak terduga",
+  cost: "Total modal",
   recommended: "Harga katalog",
   price: "Harga jual",
   fees: "Biaya tambahan",
@@ -114,9 +118,9 @@ export const columns: Record<string, string> = {
     "date model imei color capacity supplier location cost recommended status id",
   incoming: "date id supplier quantity amount status createdBy items note",
   outgoing:
-    "date id customerName quantity total paid balance status phone items note",
+    "date id customerName quantity total paid balance status due phone items note",
   sales:
-    "date id customerName total paid balance status phone profit cost quantity discount fees tradeValue payout items note createdBy",
+    "date id customerName total paid balance status due phone profit cost quantity discount fees tradeValue payout items note createdBy",
   payments:
     "date sale customerName method account amount settles status supplier note ref createdBy",
   account: "name bankBalance pending opening status note",
@@ -151,7 +155,7 @@ export const fields = (k: string) =>
     "name status createdAt note id" + (k === "warranty" ? " duration" : "")
   ).split(" ");
 export const monetary =
-  "cost recommended price amount fees discount total subtotal profit paid balance refund value net tradeValue payout opening bankBalance pending".split(
+  "baseCost extraCost cost recommended price amount fees discount total subtotal profit paid balance refund value net tradeValue payout opening bankBalance pending".split(
     " ",
   );
 export const periods = [
@@ -218,8 +222,8 @@ export const actions: Record<string, string> = {
 export const statuses: Record<string, string> = {
   "Under Inspection": "Diperiksa",
   Available: "Siap jual",
-  Transit: "OTW",
-  Maintenance: "Maintenance",
+  Transit: "Dalam Perjalanan",
+  Maintenance: "Perbaikan",
   SupplierReturn: "Retur supplier",
   Archived: "Diarsipkan",
   Scheduled: "Menunggu cair",

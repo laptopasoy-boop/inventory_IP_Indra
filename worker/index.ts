@@ -4,7 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { session, login, logout, digest, token, type App } from "./auth";
 import { ensure, Problem, sql, audit, Tx, can, json, type Env } from "./store";
-import { list, catalog, dashboard } from "./read";
+import { list, catalog, dashboard, alerts, calendar, financial } from "./read";
 import { command } from "./inventory";
 import { type Row } from "../shared/meta";
 const app = new Hono<App>().basePath("/api");
@@ -155,8 +155,23 @@ app.post("/sessions/revoke", async (c) => {
   ]);
   return c.json({ ok: true });
 });
+app.get("/alerts", async (c) => c.json(await alerts(c.env.DB)));
+app.get("/calendar", async (c) =>
+  c.json(await calendar(c.env.DB, c.get("user"), c.req.query("month"))),
+);
+app.get("/revision", async (c) =>
+  c.json(
+    await sql(
+      c.env.DB,
+      "SELECT max(id) revision FROM audit_logs WHERE action NOT IN ('export','login','logout','login_failed')",
+    ).first(),
+  ),
+);
 app.get("/dashboard", async (c) =>
   c.json(await dashboard(c.env.DB, c.get("user"), c.req.query())),
+);
+app.get("/financial", async (c) =>
+  c.json(await financial(c.env.DB, c.get("user"), c.req.query())),
 );
 app.get("/list/:key", async (c) =>
   c.json(

@@ -217,10 +217,10 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
   if (a === "receive") return receive(tx, p);
   if (a === "count") return count(tx, p);
   if (a === "editReceipt" || a === "cancelIn") {
-    const receipt = await tx.get("incoming", p.id, p.version),
-      note = name.parse(p.note);
+    const receipt = await tx.get("incoming", p.id, p.version);
     ensure(receipt.status === "Final", "Penerimaan sudah dibatalkan.");
-    if (a === "cancelIn")
+    if (a === "cancelIn") {
+      const note = name.parse(p.note);
       for (const item of receipt.items) {
         const u = await tx.get("units", item.id);
         if (u.status === "Deleted") continue;
@@ -232,18 +232,77 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
         const d = await tx.get("received", item.id);
         tx.put("received", item.id, "Cancelled", d, d);
       }
+      tx.put(
+        "incoming",
+        p.id,
+        "Cancelled",
+        {
+          ...receipt,
+          note,
+          cancelDate: today(),
+        },
+        receipt,
+      );
+      return { id: p.id, note, amount: -receipt.amount };
+    }
+    const note = text.parse(p.note);
+    const nextSupplier =
+      p.supplier === undefined
+        ? receipt.supplier
+        : id.nullish().parse(p.supplier);
+    if (nextSupplier) await tx.active("supplier", nextSupplier);
+    const nextDate =
+      p.date === undefined
+        ? receipt.date
+        : date.or(z.literal("")).parse(p.date) || undefined;
+    const nextItems = receipt.items.map((item: Row) => ({
+      ...item,
+      supplier: nextSupplier,
+      ...(nextDate && item.date ? { date: nextDate } : {}),
+    }));
+    for (const item of receipt.items) {
+      const u = await tx.get("units", item.id);
+      if (u.status === "Deleted") continue;
+      const d = await tx.get("received", item.id);
+      tx.put(
+        "received",
+        item.id,
+        d.status,
+        {
+          ...d,
+          supplier: nextSupplier,
+          ...(nextDate && d.date ? { date: nextDate } : {}),
+        },
+        d,
+      );
+      if (!u.sale) {
+        tx.put(
+          "units",
+          u.id,
+          u.status,
+          {
+            ...u,
+            supplier: nextSupplier,
+            ...(nextDate && u.status !== "Transit" ? { date: nextDate } : {}),
+          },
+          u,
+        );
+      }
+    }
     tx.put(
       "incoming",
       p.id,
-      a === "cancelIn" ? "Cancelled" : "Final",
+      "Final",
       {
         ...receipt,
+        supplier: nextSupplier,
+        ...(nextDate !== undefined ? { date: nextDate } : {}),
+        items: nextItems,
         note,
-        ...(a === "cancelIn" ? { cancelDate: today() } : {}),
       },
       receipt,
     );
-    return { id: p.id, note, amount: a === "cancelIn" ? -receipt.amount : 0 };
+    return { id: p.id, note, amount: 0 };
   }
   if (a === "editUnit" || a === "deleteUnit") {
     const u = await tx.get("units", p.id, p.version);

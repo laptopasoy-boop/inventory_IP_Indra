@@ -208,6 +208,7 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
   assert.equal((await rows("units", "q=" + u.imei2))[0].battery, 100);
   const sell = {
     ...customer,
+    due: date,
     date,
     items: [{ unit: u.id, price: 9000000 }],
     payments: [
@@ -217,6 +218,7 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
     discount: 50000,
     fees: 10000,
   };
+  await assert.rejects(run("sell", { ...sell, due: days(date, -1) }));
   const race = await Promise.allSettled([
     run("sell", sell),
     other.run("sell", sell),
@@ -230,6 +232,15 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
   assert.equal(sale.profit, 8960000 - u.cost);
   assert.equal(sale.status, "Partial");
   assert.equal(sale.balance, 5960000);
+  assert.equal(sale.due, date);
+  assert.equal((await req("alerts")).due, 1);
+  assert.equal((await rows("outgoing", "due=1&calendar=" + date)).length, 1);
+  assert.equal(
+    (await req("calendar?month=" + date.slice(0, 7))).dues[0].due,
+    sale.balance,
+  );
+  assert.ok((await req("revision")).revision);
+  await assert.rejects(req("calendar?month=2025-13"));
   await assert.rejects(
     run("sell", {
       ...sell,
@@ -245,6 +256,7 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
     method: "payment_methods-0",
   });
   assert.equal((await rows("sales"))[0].status, "Paid");
+  assert.equal((await req("alerts")).due, 0);
   await run("void", { id: sale.id, version: 2, note: "Uji batal" });
   assert.equal((await rows("units", "q=" + u.imei))[0].status, "Available");
   assert((await rows("payments")).every((p) => p.status === "Cancelled"));
@@ -376,6 +388,10 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
   const payment = (await rows("payments", "sale=" + invoice.id))[0];
   assert.equal(payment.status, "Scheduled");
   assert.equal(payment.settles, days(date, 1));
+  assert.ok((await req("alerts")).settling >= 1);
+  assert.ok(
+    (await rows("payments", "settling=1")).some((p) => p.id === payment.id),
+  );
   await run("editPayment", {
     ...payment,
     method,
@@ -470,6 +486,81 @@ test("Worker dan D1/R2 terisolasi", async (t) => {
   );
   await run("void", { id: exchange.id, version: 1, note: "Batal" });
   assert.equal((await bank()).bankBalance, 5000);
+  const editable = await run("sell", {
+    ...sellDraft,
+    items: [{ unit: third.id, price: 1000 }],
+    payments: [{ method, amount: 500, account, delay: 0 }],
+  });
+  const edRow = (await rows("sales", "q=" + editable.id))[0];
+  assert.equal(edRow.total, 1000);
+  assert.equal(edRow.balance, 500);
+  await run("editSale", {
+    id: edRow.id,
+    version: edRow.version,
+    customerName: "Pelanggan Baru",
+    phone: "08199988877",
+    date,
+    discount: 100,
+    fees: 50,
+    note: "Harga disesuaikan",
+    items: [{ line: edRow.items[0].line, unit: third.id, price: 1200, end: date }],
+  });
+  const edAfter = (await rows("sales", "q=" + editable.id))[0];
+  assert.equal(edAfter.customerName, "Pelanggan Baru");
+  assert.equal(edAfter.total, 1150);
+  assert.equal(edAfter.balance, 650);
+  assert.equal(edAfter.status, "Partial");
+  assert.equal(
+    (await rows("outgoing", "q=" + editable.id))[0].total,
+    1150,
+  );
+  assert.equal(
+    (await rows("warranties", "sale=" + editable.id))[0].status,
+    "Active",
+  );
+  await run("void", { id: edAfter.id, version: edAfter.version, note: "Selesai uji" });
+  assert.equal((await bank()).bankBalance, 5000);
+  const inc = (await rows("incoming"))[0];
+  if (inc && inc.status === "Final") {
+    await run("editReceipt", {
+      id: inc.id,
+      version: inc.version,
+      supplier,
+      date,
+      note: "Catatan penerimaan diubah",
+    });
+    assert.equal(
+      (await rows("incoming", "q=" + inc.id))[0].note,
+      "Catatan penerimaan diubah",
+    );
+  }
+  const extraRec = await run("receive", {
+    date,
+    supplier,
+    items: [
+      {
+        ...draft,
+        imei: "9988",
+        baseCost: 8000,
+        extraCost: 350,
+        extraCostNote: "Ganti baterai + ongkir",
+      },
+    ],
+  });
+  assert.equal(extraRec.amount, 8350);
+  const extraUnit = (await rows("units", "q=9988"))[0];
+  assert.equal(extraUnit.baseCost, 8000);
+  assert.equal(extraUnit.extraCost, 350);
+  assert.equal(extraUnit.cost, 8350);
+  assert.equal(extraUnit.extraCostNote, "Ganti baterai + ongkir");
+  await run("cancelIn", {
+    id: extraRec.id,
+    version: 1,
+    note: "Bersihkan data uji",
+  });
+  const fin = await req("financial?from=" + date + "&to=" + date);
+  assert.ok(fin.incomeStatement && fin.balanceSheet);
+  assert.equal(fin.balanceSheet.totalAssets, fin.balanceSheet.totalEquity);
   await req("sessions/revoke", {});
   await assert.rejects(other.req("session"), bad(401));
   await req("logout", {});

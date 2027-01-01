@@ -4,14 +4,15 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { Slot } from "radix-ui";
 import { cn } from "../../lib/utils";
 export const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap gap-2 rounded-lg font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-emerald-500",
+  "inline-flex items-center justify-center whitespace-nowrap gap-2 rounded-lg font-medium transition-all disabled:pointer-events-none disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-blue-500",
   {
     variants: {
       variant: {
-        primary: "bg-[#007856] text-white hover:bg-[#005e44]",
+        primary:
+          "bg-gradient-to-r from-[#2563eb] to-[#3b82f6] text-white shadow-[0_6px_18px_rgba(37,99,235,0.28)] hover:from-[#1d4ed8] hover:to-[#2563eb]",
         outline: "border border-[#dce1e0] bg-white hover:bg-[#f4f7f6]",
         ghost: "hover:bg-[#edf2f0]",
-        danger: "bg-red-700 text-white hover:bg-red-800",
+        danger: "bg-red-600 text-white hover:bg-red-700",
       },
       size: {
         normal: "h-10 px-4 text-sm",

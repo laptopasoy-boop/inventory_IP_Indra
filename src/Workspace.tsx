@@ -20,37 +20,43 @@ import {
   Repeat2,
   ChevronRight,
   ArrowUpRight,
-  Plus,
   RefreshCw,
   ChartNoAxesCombined,
+  FileDown,
+  Scale,
 } from "lucide-react";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { shortIMEI, type Row } from "../shared/meta";
-import { reportNames, reports } from "../shared/reports";
+import { period, periods, reportNames, reports } from "../shared/reports";
 import {
   api,
   Button,
   Failure,
   Loading,
   Modal,
+  Range,
   query,
   StoreContext,
   useStore,
   useRemote,
   useDebounce,
 } from "./lib";
+import "./interactions.css";
+import { Shortcuts, BottomNav } from "./Tools";
 import Dashboard from "./Dashboard";
 import Records from "./Records";
 const Editor = lazy(() => import("./Editor"));
 const Checkout = lazy(() => import("./Checkout"));
+const Financial = lazy(() => import("./Financial"));
 const groups: [string, [string, string, ComponentType][]][] = [
   [
     "Workspace",
     [
       ["dashboard", "Dashboard", LayoutDashboard],
-      ["units", "Inventory", Smartphone],
+      ["units", "Stok Unit", Smartphone],
 
-      ["pos", "Point of Sale", ShoppingCart],
+      ["pos", "Kasir (POS)", ShoppingCart],
+      ["financial", "Laporan Keuangan", Scale],
       ["reports", "Pusat Laporan", Files],
     ],
   ],
@@ -69,7 +75,7 @@ const groups: [string, [string, string, ComponentType][]][] = [
   [
     "Manajemen",
     [
-      ["master", "Master Data", Database],
+      ["master", "Data Master", Database],
 
       ["history", "Riwayat", History],
       ["settings", "Pengaturan", Settings],
@@ -80,7 +86,7 @@ const links = groups.flatMap((x) => x[1]);
 function route() {
   const [page, params] = location.hash.slice(1).split("?");
   return {
-    page: page || "dashboard",
+    page: page === "pos" ? "dashboard" : page || "dashboard",
     f: Object.fromEntries(new URLSearchParams(params)),
   };
 }
@@ -181,14 +187,43 @@ function Sessions() {
   );
 }
 function ReportDirectory() {
-  const { go } = useStore(),
-    [q, set] = useState("");
+  const { go, catalog, notify } = useStore(),
+    [q, set] = useState(""),
+    [from, to] = period(4),
+    [range, setRange] = useState<Row>({ period: periods[4], from, to }),
+    [busy, setBusy] = useState<"" | "all" | "fin">("");
+
+  async function downloadBundle(type: "all" | "fin") {
+    setBusy(type);
+    try {
+      const mod = await import("./download");
+      if (type === "all")
+        await mod.downloadComprehensivePdf(
+          { from: range.from, to: range.to },
+          catalog,
+        );
+      else
+        await mod.downloadFinancialPdf(
+          { from: range.from, to: range.to },
+          catalog,
+        );
+      notify("Laporan PDF berhasil diunduh.");
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
   return (
     <>
       <div className="pageHead">
         <div>
           <h1>Pusat Laporan</h1>
-          <p>Pratinjau, filter, dan unduh data toko.</p>
+          <p>
+            Pilih rentang tanggal lalu unduh laporan lengkap PDF atau buka per
+            kategori.
+          </p>
         </div>
         <div className="search">
           <Search />
@@ -199,14 +234,62 @@ function ReportDirectory() {
           />
         </div>
       </div>
-      <div className="directory">
+
+      <section className="panel padded reportExportBar">
+        <div className="row" style={{ flexWrap: "wrap", gap: 14 }}>
+          <div>
+            <h2>Unduh Laporan PDF Berdasarkan Tanggal</h2>
+            <small>
+              Mencakup Laba Rugi, Neraca Sederhana, Penjualan, Barang Masuk,
+              Pembayaran, Retur, dan Stok.
+            </small>
+          </div>
+          <div className="tools">
+            <Range
+              value={range}
+              change={(p) => setRange({ ...range, ...p })}
+            />
+            <Button
+              variant="outline"
+              disabled={!!busy}
+              onClick={() => downloadBundle("fin")}
+            >
+              <FileDown />
+              {busy === "fin" ? "Menyiapkan…" : "Laba Rugi & Neraca (PDF)"}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={!!busy}
+              onClick={() => downloadBundle("all")}
+            >
+              <FileDown />
+              {busy === "all" ? "Menyiapkan…" : "Unduh Semua Laporan (PDF)"}
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      <div className="directory" style={{ marginTop: 18 }}>
+        <button className="panel row" onClick={() => go("financial")}>
+          <span className="reportIcon tint1">
+            <Scale />
+          </span>
+          Laporan Keuangan (Laba Rugi &amp; Neraca)
+          <ArrowUpRight />
+        </button>
         {Object.entries(reports)
           .filter(([, v]) => v.toLowerCase().includes(q.toLowerCase()))
           .map(([k, v], i) => (
             <button
               className="panel row"
               key={k}
-              onClick={() => go("reports", { kind: k })}
+              onClick={() =>
+                go("reports", {
+                  kind: k,
+                  ...(range.from ? { from: range.from } : {}),
+                  ...(range.to ? { to: range.to } : {}),
+                })
+              }
             >
               <span className={"reportIcon tint" + (i % 4)}>
                 <ChartNoAxesCombined />
@@ -231,7 +314,11 @@ export default function Workspace({
     [small, collapse] = useState(false),
     [drawer, toggle] = useState(false),
     [message, notify] = useState(""),
-    [modal, show] = useState<Row>(),
+    [modal, show] = useState<Row | undefined>(() =>
+      location.hash.split("?")[0] === "#pos"
+        ? { type: "pos", row: route().f }
+        : undefined,
+    ),
     [{ page, f }, navigate] = useState(route),
     [syncing, sync] = useState(false);
   const u = catalog.user;
@@ -240,16 +327,24 @@ export default function Workspace({
     !(
       (["users", "audit", "settings"].includes(k) && !can("manage")) ||
       (k === "account" && !can("finance")) ||
-      (k === "reports" && !can("reports")) ||
+      (["reports", "financial"].includes(k) && !can("reports") && !can("finance")) ||
       (k === "pos" && !can("operations"))
     );
   const go = (k: string, p: Row = {}) => {
+    if (k === "pos") {
+      toggle(false);
+      if (allowed(k)) open("pos", p);
+      return;
+    }
     location.hash = k + (query(p) ? "?" + query(p) : "");
     toggle(false);
     show(undefined);
   };
   const close = () => show(undefined),
-    open = (type: string, row: Row = {}) => show({ type, row });
+    open = (type: string, row: Row = {}) => {
+      notify("");
+      show({ type, row });
+    };
   async function refresh() {
     sync(true);
     try {
@@ -262,10 +357,19 @@ export default function Workspace({
     }
   }
   useEffect(() => {
+    if (location.hash.split("?")[0] === "#pos")
+      history.replaceState(null, "", "#dashboard");
+    let lastHash = location.hash;
     const nav = () => {
+      if (location.hash.split("?")[0] === "#pos") {
+        open("pos", route().f);
+        history.replaceState(null, "", lastHash || "#dashboard");
+        return;
+      }
+      lastHash = location.hash;
       navigate(route());
       close();
-      window.scrollTo(0, 0);
+      if (window.scrollY > 120) window.scrollTo({ top: 0, behavior: "smooth" });
     };
     const key = (e: KeyboardEvent) => {
       if (
@@ -299,7 +403,7 @@ export default function Workspace({
     content = <Failure error="Halaman tidak tersedia." />;
   else if (page === "dashboard" || page === "overview")
     content = <Dashboard overview={page === "overview"} />;
-  else if (page === "pos") content = <Checkout />;
+  else if (page === "financial") content = <Financial />;
   else if (report && !kind) content = <ReportDirectory />;
   else if (page === "settings")
     content = (
@@ -354,8 +458,14 @@ export default function Workspace({
         )}
         <aside>
           <div className="brand">
-            <img src="/mark.svg" />
-            <span>iStore</span>
+            <motion.span
+              layoutId="brand-mark"
+              className="brandBadge"
+              transition={{ type: "spring", stiffness: 340, damping: 28 }}
+            >
+              <Smartphone />
+            </motion.span>
+            <motion.span layoutId="brand-text">iStore</motion.span>
             <button className="mobile" onClick={() => toggle(false)}>
               <X />
             </button>
@@ -366,34 +476,45 @@ export default function Workspace({
                 <h4>{heading}</h4>
                 {items
                   .filter(([k]) => allowed(k))
-                  .map(([k, label, Icon]) => (
-                    <button
-                      key={k}
-                      aria-label={label}
-                      title={label}
-                      onClick={() => go(k)}
-                      className={
-                        page === k ||
-                        (k === "units" &&
-                          [
-                            "overview",
-                            "counts",
-                            "lines",
-                            "adjustments",
-                            "transfers",
-                          ].includes(page)) ||
-                        (k === "account" &&
-                          ["method", "payments"].includes(page)) ||
-                        (k === "outgoing" && page === "sales") ||
-                        (k === "settings" && ["audit", "users"].includes(page))
-                          ? "active"
-                          : ""
-                      }
-                    >
-                      <Icon />
-                      <span>{label}</span>
-                    </button>
-                  ))}
+                  .map(([k, label, Icon]) => {
+                    const isActive =
+                      page === k ||
+                      (k === "units" &&
+                        [
+                          "overview",
+                          "counts",
+                          "lines",
+                          "adjustments",
+                          "transfers",
+                        ].includes(page)) ||
+                      (k === "account" &&
+                        ["method", "payments"].includes(page)) ||
+                      (k === "outgoing" && page === "sales") ||
+                      (k === "settings" && ["audit", "users"].includes(page));
+                    return (
+                      <button
+                        key={k}
+                        aria-label={label}
+                        title={label}
+                        onClick={() => go(k)}
+                        className={isActive ? "active" : ""}
+                      >
+                        {isActive && (
+                          <motion.span
+                            layoutId="nav-active-pill"
+                            className="navActiveBg"
+                            transition={{
+                              type: "spring",
+                              stiffness: 420,
+                              damping: 32,
+                            }}
+                          />
+                        )}
+                        <Icon />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
               </section>
             ))}
           </nav>
@@ -437,6 +558,9 @@ export default function Workspace({
               {title}
             </div>
             <GlobalSearch />
+            <Shortcuts
+              links={links.filter(([k]) => allowed(k)).map(([k, l]) => [k, l])}
+            />
             <Button
               size="icon"
               variant="ghost"
@@ -455,20 +579,24 @@ export default function Workspace({
                 aria-label="Penjualan baru"
                 onClick={() => go("pos")}
               >
-                <Plus />
+                <ShoppingCart />
                 <span>Penjualan baru</span>
               </Button>
             )}
           </header>
-          <motion.main
-            key={location.hash}
-            initial={{ opacity: 0, y: 3 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16 }}
-          >
-            <Suspense fallback={<Loading />}>{content}</Suspense>
-          </motion.main>
+          <main>
+            <motion.div
+              key={page + ":" + (kind || "")}
+              className="pageStage"
+              initial={{ opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <Suspense fallback={<Loading />}>{content}</Suspense>
+            </motion.div>
+          </main>
         </div>
+        <BottomNav page={page} menu={() => toggle(true)} />
         {modal &&
           (modal.type === "logout" ? (
             <Modal title="Keluar dari iStore?" onClose={close}>
@@ -481,6 +609,8 @@ export default function Workspace({
                     onClick={async () => {
                       try {
                         await api("logout", {});
+                        sessionStorage.removeItem("pos:" + u.id);
+                        sessionStorage.removeItem("receive:" + u.id);
                         exit();
                       } catch (e) {
                         notify((e as Error).message);
@@ -494,21 +624,34 @@ export default function Workspace({
             </Modal>
           ) : (
             <Suspense fallback={<div className="toast">Memuat…</div>}>
-              <Editor
-                key={modal.type + modal.row.id}
-                action={modal.type}
-                row={modal.row}
-              />
+              {modal.type === "pos" ? (
+                can("operations") && <Checkout initial={modal.row} />
+              ) : (
+                <Editor
+                  key={modal.type + modal.row.id}
+                  action={modal.type}
+                  row={modal.row}
+                />
+              )}
             </Suspense>
           ))}
-        {message && (
-          <div role="status" className="toast">
-            {message}
-            <button onClick={() => notify("")}>
-              <X />
-            </button>
-          </div>
-        )}
+        <AnimatePresence>
+          {message && (
+            <motion.div
+              role="status"
+              className="toast"
+              initial={{ opacity: 0, y: 14, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.96 }}
+              transition={{ type: "spring", stiffness: 420, damping: 30 }}
+            >
+              {message}
+              <button onClick={() => notify("")}>
+                <X />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </StoreContext.Provider>
   );

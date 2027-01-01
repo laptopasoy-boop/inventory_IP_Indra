@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { motion } from "motion/react";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -20,6 +21,10 @@ import {
   ArrowDownLeft,
   ArrowRight,
   Boxes,
+  FileDown,
+  Plus,
+  PackagePlus,
+  ClipboardCheck,
 } from "lucide-react";
 import { today, days, rupiah, type Row } from "../shared/meta";
 import { period, periods, actions } from "../shared/reports";
@@ -30,19 +35,19 @@ import {
   Button,
   useRemote,
   query,
-  Loading,
   Failure,
   Empty,
   asDate,
 } from "./lib";
+import Insights, { Count } from "./Insights";
 import Records from "./Records";
 const colors = [
-  "#007956",
-  "#37b78e",
-  "#92dac0",
-  "#a9b9b5",
-  "#cfdad6",
-  "#e8eeeb",
+  "#2563eb",
+  "#3b82f6",
+  "#38bdf8",
+  "#60a5fa",
+  "#93c5fd",
+  "#cbd5e1",
 ];
 const DIMS: Record<string, string> = {
   model: "Model",
@@ -66,14 +71,22 @@ function Bars({ data }: { data: Row[] }) {
   if (!data.length) return <Empty />;
   return (
     <div className="bars">
-      {data.map((d) => (
+      {data.map((d, idx) => (
         <div key={d.name}>
           <div className="row">
             <span>{d.name}</span>
             <b>{d.value} unit</b>
           </div>
           <div className="track">
-            <i style={{ width: (100 * d.value) / data[0].value + "%" }} />
+            <motion.i
+              initial={{ width: "0%" }}
+              animate={{ width: (100 * d.value) / data[0].value + "%" }}
+              transition={{
+                duration: 0.45,
+                delay: idx * 0.04,
+                ease: [0.22, 1, 0.36, 1],
+              }}
+            />
           </div>
         </div>
       ))}
@@ -87,12 +100,25 @@ const metric: Record<string, string> = {
   change: "Perubahan bersih",
 };
 export default function Dashboard({ overview }: { overview: boolean }) {
-  const { catalog, go, can } = useStore();
+  const { catalog, go, can, notify, open } = useStore();
   const [from, to] = period(4),
     [f, filter] = useState<Row>({ period: periods[4], from, to }),
     [dim, dimension] = useState("model"),
-    [m, mode] = useState("total");
+    [m, mode] = useState("total"),
+    [exporting, setExporting] = useState(false);
   const { data, error, retry } = useRemote("dashboard?" + query(f));
+  async function exportDashboardPdf() {
+    setExporting(true);
+    try {
+      const { downloadComprehensivePdf } = await import("./download");
+      await downloadComprehensivePdf({ from: f.from, to: f.to }, catalog);
+      notify("Laporan lengkap PDF berhasil diunduh.");
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setExporting(false);
+    }
+  }
   const stock = (s: string) =>
     data?.stock.find((r: Row) => r.status === s)?.n || 0;
   const sum = (key: string) =>
@@ -179,40 +205,137 @@ export default function Dashboard({ overview }: { overview: boolean }) {
     <>
       <div className="pageHead">
         <div>
-          <h1>{overview ? "Stock Overview" : "Dashboard"}</h1>
+          <h1>{overview ? "Ringkasan Stok" : "Dashboard"}</h1>
           <p>
             {overview
               ? "Rincian unit tersedia saat ini."
-              : "Ringkasan operasional dan penjualan toko."}
+              : "Ringkasan stok, penjualan, dan performa toko iPhone."}
           </p>
         </div>
-        {overview ? (
-          can("reports") && (
-            <Button onClick={() => go("reports", { kind: "overview" })}>
-              Laporan <ArrowUpRight />
-            </Button>
-          )
-        ) : (
-          <Range value={f} change={(p) => filter({ ...f, ...p })} />
-        )}
+        <div className="tools">
+          {overview ? (
+            can("reports") && (
+              <Button onClick={() => go("reports", { kind: "overview" })}>
+                Laporan <ArrowUpRight />
+              </Button>
+            )
+          ) : (
+            <>
+              <Range value={f} change={(p) => filter({ ...f, ...p })} />
+              {can("reports") && (
+                <Button
+                  variant="outline"
+                  disabled={exporting}
+                  onClick={exportDashboardPdf}
+                >
+                  <FileDown />
+                  {exporting ? "Menyiapkan PDF…" : "Unduh Laporan PDF"}
+                </Button>
+              )}
+            </>
+          )}
+        </div>
       </div>
+
+      {!overview && (
+        <section className="welcomeBanner">
+          <div className="welcomeCopy">
+            <h2>Halo, {catalog.user.name}</h2>
+            <p>
+              Pantau posisi stok IMEI, arus penjualan, pencairan dana, dan
+              kesehatan kas toko dalam satu tampilan.
+            </p>
+            {can("operations") && (
+              <div className="welcomeActions">
+                <button
+                  type="button"
+                  className="welcomePrimaryBtn"
+                  onClick={() => go("pos")}
+                >
+                  <Plus /> Buat Penjualan
+                </button>
+                <button
+                  type="button"
+                  className="welcomeGhostBtn"
+                  onClick={() => open("receive")}
+                >
+                  <PackagePlus /> Barang Masuk
+                </button>
+                <button
+                  type="button"
+                  className="welcomeGhostBtn"
+                  onClick={() => open("count")}
+                >
+                  <ClipboardCheck /> Opname Stok
+                </button>
+              </div>
+            )}
+          </div>
+          {data && (
+            <div className="welcomeMetrics">
+              <div className="welcomeMetric">
+                <small>Transaksi</small>
+                <strong>{data.transactions || 0}</strong>
+              </div>
+              <div className="welcomeMetric">
+                <small>Unit Terjual</small>
+                <strong>
+                  {top.reduce((a: number, b: Row) => a + b.value, 0)}
+                </strong>
+              </div>
+              <div className="welcomeMetric">
+                <small>Siap Jual</small>
+                <strong>{stock("Available")}</strong>
+              </div>
+            </div>
+          )}
+          <div className="welcomePhone" aria-hidden="true">
+            <img
+              src="/iphone-hero.png"
+              alt="iPhone 16 Pro Max"
+              className="welcomePhoneImg"
+            />
+          </div>
+        </section>
+      )}
+
       {error ? (
         <Failure error={error} retry={retry} />
       ) : !data ? (
-        <div className="panel skeleton">
-          <Loading />
+        <div className="kpiGrid">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="panel kpiCard skeletonCard" />
+          ))}
         </div>
       ) : (
         <>
-          <section className="stats panel">
-            {stats.map(([Icon, label, v, caption]: any) => (
-              <div key={label}>
-                <span>
+          <section className="kpiGrid">
+            {stats.map(([Icon, label, v, caption]: any, i: number) => (
+              <div
+                key={label}
+                className="panel kpiCard"
+                tabIndex={0}
+                role="button"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.click();
+                }}
+                onClick={() =>
+                  overview || i < 2
+                    ? go("units", { status: i === 3 ? "Transit" : "Available" })
+                    : go(i === 3 && !can("finance") ? "history" : "outgoing", {
+                        from: f.from,
+                        to: f.to,
+                      })
+                }
+              >
+                <span className={"kpiIcon kpiTint" + i}>
                   <Icon />
-                  {label}
                 </span>
-                <strong>{v}</strong>
-                {caption && <small>{caption}</small>}
+                <div className="kpiBody">
+                  <span className="kpiLabel">{label}</span>
+                  <Count value={v} />
+                  {caption && <small>{caption}</small>}
+                </div>
               </div>
             ))}
           </section>
@@ -259,6 +382,16 @@ export default function Dashboard({ overview }: { overview: boolean }) {
                   <div className="plot">
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart
+                        onClick={(state) => {
+                          const day = state?.activeLabel;
+                          if (day)
+                            go(
+                              m === "flow" || m === "change"
+                                ? "movements"
+                                : "outgoing",
+                              { from: day, to: day },
+                            );
+                        }}
                         data={chart}
                         margin={{ top: 8, right: 15, bottom: 0, left: 0 }}
                       >
@@ -270,10 +403,10 @@ export default function Dashboard({ overview }: { overview: boolean }) {
                             x2="0"
                             y2="1"
                           >
-                            <stop stopColor="#00976d" stopOpacity=".2" />
+                            <stop stopColor="#3b82f6" stopOpacity=".28" />
                             <stop
                               offset="1"
-                              stopColor="#00976d"
+                              stopColor="#3b82f6"
                               stopOpacity=".01"
                             />
                           </linearGradient>
@@ -426,9 +559,15 @@ export default function Dashboard({ overview }: { overview: boolean }) {
                 </section>
                 <section className="panel padded">
                   <h2>Model terlaris</h2>
-                  <Bars data={top.slice(0, 6)} />
+                  <Bars
+                    data={top.slice(0, 6).map((x: Row, i: number) => ({
+                      ...x,
+                      name: i + 1 + ". " + x.name,
+                    }))}
+                  />
                 </section>
               </div>
+              <Insights />
               <div className="three">
                 {["color", "location", "type"].map((k) => (
                   <section key={k} className="panel padded">

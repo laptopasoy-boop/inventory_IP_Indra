@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { table, masters, type Row, today } from "../shared/meta";
+import { table, masters, type Row, today, days } from "../shared/meta";
 import { adminReports, monetary, fields } from "../shared/reports";
 import { ensure, sql, can, decode, audit } from "./store";
 export async function catalog(db: D1Database, u: Row) {
@@ -105,6 +105,22 @@ export async function list(db: D1Database, u: Row, kind: string, f: Row) {
     );
   if (k === "payments" && f.pending)
     where("status='Paid' AND json_extract(data,'$.settles')>?", today());
+  if (f.dueBefore && k === "sales")
+    where("json_extract(data,'$.due')<=?", z.iso.date().parse(f.dueBefore));
+  if (f.endBefore && k === "warranties")
+    where("json_extract(data,'$.end')<=?", z.iso.date().parse(f.endBefore));
+  if (f.settling && k === "payments")
+    where(
+      "status='Paid' AND json_extract(data,'$.settles') BETWEEN ? AND ? AND json_extract(data,'$.delay')>0",
+      today(),
+      days(today(), 1),
+    );
+  if (f.calendar && ["sales", "payments"].includes(k))
+    where(
+      keyField(k === "payments" ? "settles" : "due") +
+        "=? AND status!='Cancelled'",
+      z.iso.date().parse(f.calendar),
+    );
   if (kind === "overview") where("status='Available'");
   if (kind === "profit") where("status!='Cancelled'");
   if (f.from) where(dateField + ">=?", z.iso.date().parse(f.from));
@@ -361,5 +377,274 @@ export async function dashboard(db: D1Database, u: Row, f: Row) {
     activity: activity.results.map(decode),
     transactions: txs.results[0].n,
     distribution: dist.results,
+  };
+}
+
+export async function alerts(db: D1Database) {
+  const day = today(),
+    soon = days(day, 7);
+  const [row] = await db.batch<Row>([
+    sql(
+      db,
+      `SELECT
+ (SELECT count(*) FROM inventory_units WHERE status='Transit') transit,
+ (SELECT count(*) FROM returns WHERE status='Pending') pending,
+ (SELECT count(*) FROM warranty_records WHERE status='Active' AND json_extract(data,'$.end') BETWEEN ? AND ?) warranty,
+ (SELECT count(*) FROM sales WHERE status IN ('Unpaid','Partial') AND json_extract(data,'$.balance')>0 AND json_extract(data,'$.due')<=?) due,
+ (SELECT count(*) FROM payments WHERE status='Paid' AND json_extract(data,'$.delay')>0 AND json_extract(data,'$.settles') BETWEEN ? AND ?) settling`,
+      day,
+      soon,
+      soon,
+      day,
+      days(day, 1),
+    ),
+  ]);
+  return { ...row.results[0], soon };
+}
+export async function calendar(
+  db: D1Database,
+  u: Row,
+  month: string | undefined,
+) {
+  const day = today(),
+    start = z.iso.date().parse((month || day.slice(0, 7)) + "-01"),
+    end = days(start, 32).slice(0, 7) + "-01";
+  const now = day.slice(0, 7) + "-01",
+    prev = days(now, -1).slice(0, 7) + "-01",
+    cutoff = Math.min(+day.slice(-2), +days(now, -1).slice(-2));
+  const [sales, dues, cash] = await db.batch<Row>([
+    sql(
+      db,
+      `SELECT substr(business_date,1,7) month,sum(json_extract(data,'$.total')) amount FROM sales WHERE status!='Cancelled' AND business_date BETWEEN ? AND ? AND (business_date>=? OR business_date<=?) GROUP BY 1`,
+      prev,
+      day,
+      now,
+      days(prev, cutoff - 1),
+    ),
+    sql(
+      db,
+      `SELECT json_extract(data,'$.due') day,sum(json_extract(data,'$.balance')) due FROM sales WHERE status IN ('Unpaid','Partial') AND json_extract(data,'$.due')>=? AND json_extract(data,'$.due')<? GROUP BY 1`,
+      start,
+      end,
+    ),
+    ...(can(u, "finance")
+      ? [
+          sql(
+            db,
+            `SELECT json_extract(data,'$.settles') day,sum(max(json_extract(data,'$.amount'),0)) income,sum(max(-json_extract(data,'$.amount'),0)) expense FROM payments WHERE status!='Cancelled' AND json_extract(data,'$.account') IS NOT NULL AND json_extract(data,'$.settles')>=? AND json_extract(data,'$.settles')<? GROUP BY 1`,
+            start,
+            end,
+          ),
+        ]
+      : []),
+  ]);
+  const amount = (date: string) =>
+    sales.results.find((r) => r.month === date.slice(0, 7))?.amount || 0;
+  return {
+    current: amount(now),
+    previous: amount(prev),
+    start,
+    end,
+    dues: dues.results,
+    cash: cash?.results || [],
+  };
+}
+
+export async function financial(db: D1Database, u: Row, f: Row) {
+  ensure(
+    can(u, "finance") || can(u, "reports"),
+    "Akses laporan keuangan tidak diizinkan.",
+    403,
+  );
+  const a = f.from ? z.iso.date().parse(f.from) : "0001-01-01",
+    b = f.to ? z.iso.date().parse(f.to) : today();
+  ensure(a <= b, "Tanggal akhir mendahului tanggal awal.");
+  const canFinance = can(u, "finance");
+  const [
+    salesAgg,
+    incomingAgg,
+    payPeriod,
+    returnAgg,
+    accountsRes,
+    acctMovements,
+    receivablesRes,
+    inventoryRes,
+  ] = await db.batch<Row>([
+    sql(
+      db,
+      `SELECT
+        count(*) AS txCount,
+        coalesce(sum(json_extract(data,'$.subtotal')),0) AS grossSales,
+        coalesce(sum(json_extract(data,'$.discount')),0) AS discount,
+        coalesce(sum(json_extract(data,'$.fees')),0) AS fees,
+        coalesce(sum(json_extract(data,'$.refund')),0) AS refund,
+        coalesce(sum(json_extract(data,'$.total')),0) AS netSales,
+        coalesce(sum(json_extract(data,'$.cost')),0) AS cogs,
+        coalesce(sum(json_extract(data,'$.profit')),0) AS grossProfit,
+        coalesce(sum(json_extract(data,'$.quantity')-coalesce(json_extract(data,'$.returned'),0)),0) AS unitsSold
+      FROM sales
+      WHERE status!='Cancelled' AND business_date BETWEEN ? AND ?`,
+      a,
+      b,
+    ),
+    sql(
+      db,
+      `SELECT
+        count(*) AS count,
+        coalesce(sum(json_extract(data,'$.quantity')),0) AS units,
+        coalesce(sum(json_extract(data,'$.amount')),0) AS amount
+      FROM stock_in_transactions
+      WHERE status='Final' AND business_date BETWEEN ? AND ?`,
+      a,
+      b,
+    ),
+    sql(
+      db,
+      `SELECT
+        coalesce(sum(CASE WHEN json_extract(data,'$.amount')>0 THEN json_extract(data,'$.amount') ELSE 0 END),0) AS cashIn,
+        coalesce(sum(CASE WHEN json_extract(data,'$.amount')<0 THEN -json_extract(data,'$.amount') ELSE 0 END),0) AS cashOut
+      FROM payments
+      WHERE status!='Cancelled' AND json_extract(data,'$.account') IS NOT NULL AND business_date BETWEEN ? AND ?`,
+      a,
+      b,
+    ),
+    sql(
+      db,
+      `SELECT
+        coalesce(sum(CASE WHEN coalesce(json_extract(data,'$.direction'),'Customer')='Customer' THEN 1 ELSE 0 END),0) AS customerCount,
+        coalesce(sum(CASE WHEN json_extract(data,'$.direction')='Supplier' THEN 1 ELSE 0 END),0) AS supplierCount,
+        coalesce(sum(CASE WHEN json_extract(data,'$.direction')='Supplier' THEN coalesce(json_extract(data,'$.refund'),0) ELSE 0 END),0) AS supplierRefund
+      FROM returns
+      WHERE status!='Cancelled' AND business_date BETWEEN ? AND ?`,
+      a,
+      b,
+    ),
+    sql(db, "SELECT * FROM bank_accounts ORDER BY name"),
+    sql(
+      db,
+      `SELECT
+        json_extract(data,'$.account') AS account,
+        coalesce(sum(CASE WHEN json_extract(data,'$.settles')<=? THEN json_extract(data,'$.amount') ELSE 0 END),0) AS settled,
+        coalesce(sum(CASE WHEN json_extract(data,'$.settles')>? THEN json_extract(data,'$.amount') ELSE 0 END),0) AS pending
+      FROM payments
+      WHERE status!='Cancelled' AND json_extract(data,'$.account') IS NOT NULL
+      GROUP BY 1`,
+      b,
+      b,
+    ),
+    sql(
+      db,
+      `SELECT
+        count(*) AS count,
+        coalesce(sum(json_extract(data,'$.balance')),0) AS amount
+      FROM sales
+      WHERE status IN ('Unpaid','Partial') AND json_extract(data,'$.balance')>0`,
+    ),
+    sql(
+      db,
+      `SELECT status, count(*) AS count, coalesce(sum(cost),0) AS value
+      FROM inventory_units
+      WHERE status IN ('Available','Maintenance','Transit','Under Inspection','Damaged')
+      GROUP BY status`,
+    ),
+  ]);
+
+  const s = salesAgg.results[0] || {};
+  const inc = incomingAgg.results[0] || {};
+  const pay = payPeriod.results[0] || {};
+  const ret = returnAgg.results[0] || {};
+  const movMap = new Map(
+    acctMovements.results.map((r: Row) => [r.account, r]),
+  );
+  const accounts = accountsRes.results.map((r: Row) => {
+    const d = decode(r);
+    const m = movMap.get(d.id);
+    const opening = d.opening || 0;
+    const balance = opening + (m?.settled || 0);
+    const pending = m?.pending || 0;
+    return {
+      id: d.id,
+      name: d.name,
+      status: d.status,
+      opening,
+      balance,
+      pending,
+    };
+  });
+
+  const cashTotal = accounts.reduce((n, x) => n + x.balance, 0);
+  const pendingSettlement = accounts.reduce((n, x) => n + x.pending, 0);
+  const openingCapital = accounts.reduce((n, x) => n + x.opening, 0);
+  const receivables = receivablesRes.results[0]?.amount || 0;
+  const receivablesCount = receivablesRes.results[0]?.count || 0;
+
+  const invByStatus = Object.fromEntries(
+    inventoryRes.results.map((r: Row) => [
+      r.status,
+      { count: r.count || 0, value: r.value || 0 },
+    ]),
+  );
+  const inventoryReady = invByStatus.Available?.value || 0;
+  const inventoryOther =
+    (invByStatus.Maintenance?.value || 0) +
+    (invByStatus.Transit?.value || 0) +
+    (invByStatus["Under Inspection"]?.value || 0) +
+    (invByStatus.Damaged?.value || 0);
+  const inventoryTotal = inventoryReady + inventoryOther;
+  const inventoryUnits = inventoryRes.results.reduce(
+    (n, r: Row) => n + (r.count || 0),
+    0,
+  );
+
+  const totalAssets =
+    cashTotal + pendingSettlement + receivables + inventoryTotal;
+  const retainedEarnings = totalAssets - openingCapital;
+
+  const netSales = s.netSales || 0;
+  const cogs = canFinance ? s.cogs || 0 : 0;
+  const grossProfit = canFinance ? s.grossProfit || 0 : 0;
+  const margin =
+    canFinance && netSales > 0 ? Math.round((grossProfit / netSales) * 1000) / 10 : 0;
+
+  return {
+    from: f.from || "",
+    to: b,
+    canFinance,
+    incomeStatement: {
+      txCount: s.txCount || 0,
+      unitsSold: s.unitsSold || 0,
+      grossSales: s.grossSales || 0,
+      discount: s.discount || 0,
+      fees: s.fees || 0,
+      refund: s.refund || 0,
+      netSales,
+      cogs,
+      grossProfit,
+      margin,
+      purchases: inc.amount || 0,
+      purchaseUnits: inc.units || 0,
+      cashIn: pay.cashIn || 0,
+      cashOut: pay.cashOut || 0,
+      customerReturns: ret.customerCount || 0,
+      supplierReturns: ret.supplierCount || 0,
+      supplierRefund: ret.supplierRefund || 0,
+    },
+    balanceSheet: {
+      asOf: b,
+      cashTotal,
+      pendingSettlement,
+      receivables,
+      receivablesCount,
+      inventoryReady,
+      inventoryOther,
+      inventoryTotal,
+      inventoryUnits,
+      totalAssets,
+      openingCapital,
+      retainedEarnings,
+      totalEquity: totalAssets,
+      accounts,
+      inventoryBreakdown: inventoryRes.results,
+    },
   };
 }

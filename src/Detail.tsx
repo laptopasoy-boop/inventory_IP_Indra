@@ -16,9 +16,9 @@ function Related({ kind, params }: { kind: string; params: string }) {
   const { open, go, catalog } = useStore(),
     { data, error, retry } = useRemote("list/" + kind + "?size=6&" + params);
   return (
-    <section className="related">
+    <section className={kind === "movements" ? "related timeline" : "related"}>
       <div className="row">
-        <h3>{reportNames[kind]}</h3>
+        <h3>{kind === "movements" ? "Riwayat unit" : reportNames[kind]}</h3>
         {!!data?.stats.count && (
           <Button
             size="sm"
@@ -146,7 +146,12 @@ export default function Detail({
       ].includes(k),
   );
   return (
-    <Modal title={reportNames[kind] || "Detail"} onClose={close} wide>
+    <Modal
+      className="sideDetail"
+      title={reportNames[kind] || "Detail"}
+      onClose={close}
+      wide
+    >
       <div className="padded stack dialogScroll">
         <div className="row">
           <b>{r.name || r.id}</b>
@@ -208,14 +213,14 @@ export default function Detail({
           )}
           {kind === "incoming" && admin && r.status === "Final" && (
             <>
-              {btn("editReceipt", "Ubah catatan")}
+              {btn("editReceipt", "Edit penerimaan")}
               {btn("cancelIn", "Batalkan penerimaan", true)}
             </>
           )}
           {sale && <Exports kind="sales" filters={{}} invoice={r} />}
           {salesOpen && op && (
             <>
-              {admin && btn("editSale", "Edit pelanggan & catatan")}
+              {admin && btn("editSale", "Edit transaksi")}
               {r.balance > 0 && btn("payment", "Bayar cicilan")}
               {btn("return", "Retur unit")}
               {!r.returned && admin && btn("void", "Batalkan invoice", true)}
