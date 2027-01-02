@@ -162,6 +162,7 @@ export default function Dashboard({ overview }: { overview: boolean }) {
     name: catalog.names[r.model],
     value: r.n,
   }));
+  const finance = can("finance");
   const stats = overview
     ? [
         [Package, "Tersedia", stock("Available") + " unit"],
@@ -173,34 +174,54 @@ export default function Dashboard({ overview }: { overview: boolean }) {
         ],
         [ShoppingBag, "Dalam perjalanan", stock("Transit") + " unit"],
       ]
-    : [
-        [
-          Package,
-          "Unit tersedia",
-          stock("Available") + " unit",
-          "Stok saat ini",
-        ],
-        [Wallet, "Nilai persediaan", rupiah(value), "Stok saat ini"],
-        [
-          ShoppingBag,
-          "Total penjualan",
-          rupiah(sum("total")),
-          "Periode terpilih",
-        ],
-        can("finance")
-          ? [
-              ChartNoAxesCombined,
-              "Laba kotor",
-              rupiah(sum("profit")),
-              "Periode terpilih",
-            ]
-          : [
-              ChartNoAxesCombined,
-              "Transaksi",
-              data?.transactions,
-              "Periode terpilih",
-            ],
-      ];
+    : finance
+      ? [
+          [
+            Package,
+            "Unit tersedia",
+            stock("Available") + " unit",
+            "Stok saat ini",
+          ],
+          [Wallet, "Nilai persediaan", rupiah(value), "Stok saat ini"],
+          [
+            ShoppingBag,
+            "Total penjualan",
+            rupiah(sum("total")),
+            "Periode terpilih",
+          ],
+          [
+            ChartNoAxesCombined,
+            "Laba kotor",
+            rupiah(sum("profit")),
+            "Periode terpilih",
+          ],
+        ]
+      : [
+          [
+            Package,
+            "Stok siap jual",
+            stock("Available") + " unit",
+            "Unit tersedia saat ini",
+          ],
+          [
+            Boxes,
+            "Dalam perjalanan",
+            stock("Transit") + " unit",
+            "Menunggu tiba di toko",
+          ],
+          [
+            ShoppingBag,
+            "Unit terjual",
+            top.reduce((a: number, b: Row) => a + b.value, 0) + " unit",
+            "Periode terpilih",
+          ],
+          [
+            ChartNoAxesCombined,
+            "Transaksi",
+            data?.transactions || 0,
+            "Periode terpilih",
+          ],
+        ];
   return (
     <>
       <div className="pageHead">
@@ -266,7 +287,7 @@ export default function Dashboard({ overview }: { overview: boolean }) {
                   className="welcomeGhostBtn"
                   onClick={() => open("count")}
                 >
-                  <ClipboardCheck /> Opname Stok
+                  <ClipboardCheck /> Cek Fisik Stok
                 </button>
               </div>
             )}
@@ -291,9 +312,10 @@ export default function Dashboard({ overview }: { overview: boolean }) {
           )}
           <div className="welcomePhone" aria-hidden="true">
             <img
-              src="/iphone-hero.png"
-              alt="iPhone 16 Pro Max"
+              src="/iphone-lineup.png"
+              alt="iPhone 16 Pro Lineup"
               className="welcomePhoneImg"
+              decoding="async"
             />
           </div>
         </section>
@@ -319,14 +341,20 @@ export default function Dashboard({ overview }: { overview: boolean }) {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") e.currentTarget.click();
                 }}
-                onClick={() =>
-                  overview || i < 2
-                    ? go("units", { status: i === 3 ? "Transit" : "Available" })
-                    : go(i === 3 && !can("finance") ? "history" : "outgoing", {
-                        from: f.from,
-                        to: f.to,
-                      })
-                }
+                onClick={() => {
+                  if (overview) {
+                    go("units", { status: i === 3 ? "Transit" : "Available" });
+                  } else if (i === 0) {
+                    go("units", { status: "Available" });
+                  } else if (i === 1) {
+                    go("units", { status: finance ? "Available" : "Transit" });
+                  } else if (i === 2) {
+                    go("outgoing", { all: 1, from: f.from, to: f.to });
+                  } else {
+                    if (finance) go("financial");
+                    else go("history", { from: f.from, to: f.to });
+                  }
+                }}
               >
                 <span className={"kpiIcon kpiTint" + i}>
                   <Icon />
@@ -355,8 +383,9 @@ export default function Dashboard({ overview }: { overview: boolean }) {
             </>
           ) : (
             <>
-              <div className="dashgrid">
-                <section className="panel padded chart">
+              {finance && (
+                <div className="dashgrid">
+                  <section className="panel padded chart">
                   <div className="row">
                     <h2>Tren toko</h2>
                     <Choose
@@ -389,11 +418,11 @@ export default function Dashboard({ overview }: { overview: boolean }) {
                               m === "flow" || m === "change"
                                 ? "movements"
                                 : "outgoing",
-                              { from: day, to: day },
+                              { all: 1, from: day, to: day },
                             );
                         }}
                         data={chart}
-                        margin={{ top: 8, right: 15, bottom: 0, left: 0 }}
+                        margin={{ top: 10, right: 14, bottom: 0, left: 0 }}
                       >
                         <defs>
                           <linearGradient
@@ -403,39 +432,54 @@ export default function Dashboard({ overview }: { overview: boolean }) {
                             x2="0"
                             y2="1"
                           >
-                            <stop stopColor="#3b82f6" stopOpacity=".28" />
+                            <stop offset="0%" stopColor="#2563eb" stopOpacity=".32" />
+                            <stop offset="55%" stopColor="#38bdf8" stopOpacity=".12" />
                             <stop
-                              offset="1"
-                              stopColor="#3b82f6"
-                              stopOpacity=".01"
+                              offset="100%"
+                              stopColor="#38bdf8"
+                              stopOpacity=".0"
                             />
                           </linearGradient>
                         </defs>
                         <CartesianGrid
                           vertical={false}
                           strokeDasharray="3 4"
-                          stroke="#e3e9e6"
+                          stroke="#e2e8f0"
                         />
                         <XAxis
                           dataKey="date"
                           tickFormatter={(d) =>
                             asDate(d).split(" ").slice(0, 2).join(" ")
                           }
-                          minTickGap={25}
+                          minTickGap={26}
                           tickLine={false}
                           axisLine={false}
                           fontSize={11}
+                          stroke="#64748b"
                         />
                         <YAxis
                           tickFormatter={(v) =>
-                            Math.abs(v) >= 1e6 ? v / 1e6 + " jt" : v
+                            Math.abs(v) >= 1e6
+                              ? (v / 1e6).toFixed(v % 1e6 === 0 ? 0 : 1) + " jt"
+                              : v
                           }
-                          width={48}
+                          width={52}
                           fontSize={11}
                           tickLine={false}
                           axisLine={false}
+                          stroke="#64748b"
                         />
                         <Tooltip
+                          contentStyle={{
+                            background: "#0b1426",
+                            border: "1px solid rgba(148, 185, 255, 0.22)",
+                            borderRadius: 12,
+                            color: "#f8fafc",
+                            fontSize: 12.5,
+                            boxShadow: "0 14px 36px rgba(4, 12, 32, 0.32)",
+                          }}
+                          labelStyle={{ color: "#93c5fd", fontWeight: 600, marginBottom: 4 }}
+                          itemStyle={{ color: "#ffffff", fontWeight: 600 }}
                           labelFormatter={(v) => asDate(String(v))}
                           formatter={(v) =>
                             ["total", "profit"].includes(m)
@@ -450,11 +494,18 @@ export default function Dashboard({ overview }: { overview: boolean }) {
                               dataKey={key}
                               name={metric[key] || (i ? "Keluar" : "Masuk")}
                               type="monotone"
-                              stroke={i ? "#97aaa4" : colors[0]}
-                              strokeWidth={2.3}
+                              stroke={i ? "#94a3b8" : colors[0]}
+                              strokeWidth={2.5}
                               fill={i ? "transparent" : "url(#shade)"}
                               dot={chart.length < 3}
-                              isAnimationActive={false}
+                              activeDot={{
+                                r: 5,
+                                fill: i ? "#64748b" : "#2563eb",
+                                stroke: "#ffffff",
+                                strokeWidth: 2.5,
+                              }}
+                              isAnimationActive
+                              animationDuration={520}
                             />
                           ),
                         )}
@@ -494,15 +545,28 @@ export default function Dashboard({ overview }: { overview: boolean }) {
                   <div className="donut">
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
+                        <Tooltip
+                          contentStyle={{
+                            background: "#0b1426",
+                            border: "1px solid rgba(148, 185, 255, 0.22)",
+                            borderRadius: 10,
+                            color: "#f8fafc",
+                            fontSize: 12,
+                          }}
+                          itemStyle={{ color: "#ffffff", fontWeight: 600 }}
+                          formatter={(v) => [String(v) + " unit", "Stok"]}
+                        />
                         <Pie
                           dataKey="value"
                           data={pie}
-                          innerRadius="72%"
-                          outerRadius="97%"
-                          paddingAngle={2}
+                          innerRadius="70%"
+                          outerRadius="96%"
+                          paddingAngle={3}
+                          cornerRadius={4}
                           startAngle={90}
                           endAngle={-270}
-                          isAnimationActive={false}
+                          isAnimationActive
+                          animationDuration={500}
                         >
                           {pie.map((p, i) => (
                             <Cell key={p.name} fill={colors[i]} />
@@ -527,6 +591,7 @@ export default function Dashboard({ overview }: { overview: boolean }) {
                   ))}
                 </section>
               </div>
+              )}
               <div className="dashgrid">
                 <section className="panel padded">
                   <div className="row">
@@ -552,7 +617,9 @@ export default function Dashboard({ overview }: { overview: boolean }) {
                         <small>{r.ref}</small>
                       </div>
                       <span>{asDate(r.date)}</span>
-                      <strong>{r.amount ? rupiah(r.amount) : "—"}</strong>
+                      <strong>
+                        {finance && r.amount ? rupiah(r.amount) : "—"}
+                      </strong>
                     </div>
                   ))}
                   {!data.activity.length && <Empty />}
@@ -567,7 +634,7 @@ export default function Dashboard({ overview }: { overview: boolean }) {
                   />
                 </section>
               </div>
-              <Insights />
+              {finance && <Insights />}
               <div className="three">
                 {["color", "location", "type"].map((k) => (
                   <section key={k} className="panel padded">

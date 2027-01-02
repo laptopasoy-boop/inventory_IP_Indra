@@ -65,8 +65,8 @@ const groups: [string, [string, string, ComponentType][]][] = [
     [
       ["incoming", "Barang Masuk", PackagePlus],
       ["outgoing", "Barang Keluar", PackageMinus],
-      ["account", "Rekening & Kas", Landmark],
-      ["returns", "Retur", Undo2],
+      ["account", "Kas & Rekening", Landmark],
+      ["returns", "Pengembalian", Undo2],
 
       ["warranties", "Garansi", ShieldCheck],
       ["trades", "Tukar Tambah", Repeat2],
@@ -75,9 +75,9 @@ const groups: [string, [string, string, ComponentType][]][] = [
   [
     "Manajemen",
     [
-      ["master", "Data Master", Database],
+      ["master", "Daftar Pilihan", Database],
 
-      ["history", "Riwayat", History],
+      ["history", "Catatan Aktivitas", History],
       ["settings", "Pengaturan", Settings],
     ],
   ],
@@ -326,8 +326,8 @@ export default function Workspace({
   const allowed = (k: string) =>
     !(
       (["users", "audit", "settings"].includes(k) && !can("manage")) ||
-      (k === "account" && !can("finance")) ||
-      (["reports", "financial"].includes(k) && !can("reports") && !can("finance")) ||
+      (["account", "financial"].includes(k) && !can("finance")) ||
+      (k === "reports" && !can("reports") && !can("finance")) ||
       (k === "pos" && !can("operations"))
     );
   const go = (k: string, p: Row = {}) => {
@@ -340,7 +340,11 @@ export default function Workspace({
     toggle(false);
     show(undefined);
   };
-  const close = () => show(undefined),
+  const close = () => {
+      show(undefined);
+      if (document.activeElement instanceof HTMLElement)
+        document.activeElement.blur();
+    },
     open = (type: string, row: Row = {}) => {
       notify("");
       show({ type, row });
@@ -392,6 +396,9 @@ export default function Workspace({
     const t = setTimeout(() => notify(""), 4200);
     return () => clearTimeout(t);
   }, [message]);
+  useEffect(() => {
+    document.title = catalog.shop?.name || "iStore";
+  }, [catalog.shop?.name]);
   catalog.names ??= Object.fromEntries(
     (Object.values(catalog.options).flat() as Row[]).map((o) => [o.id, o.name]),
   );
@@ -413,12 +420,29 @@ export default function Workspace({
         </div>
         <section className="panel padded stack">
           <h2>Identitas toko</h2>
-          <b>{catalog.shop.name}</b>
-          <p>
-            {catalog.shop.address} {catalog.shop.phone}
-          </p>
+          <div className="shopIdentityRow">
+            {catalog.shop.logo ? (
+              <img
+                src={catalog.shop.logo}
+                alt={catalog.shop.name}
+                className="logoPreview"
+              />
+            ) : (
+              <span className="brandBadge">
+                <Smartphone />
+              </span>
+            )}
+            <div>
+              <b>{catalog.shop.name}</b>
+              <p style={{ margin: 0 }}>
+                {[catalog.shop.address, catalog.shop.phone]
+                  .filter(Boolean)
+                  .join(" · ") || "Alamat & nomor telepon belum diisi"}
+              </p>
+            </div>
+          </div>
           <Button onClick={() => open("settings", catalog.shop)}>
-            Edit identitas toko
+            Edit identitas &amp; logo toko
           </Button>
           <hr />
           <h2>Sesi pengguna</h2>
@@ -458,14 +482,26 @@ export default function Workspace({
         )}
         <aside>
           <div className="brand">
-            <motion.span
-              layoutId="brand-mark"
-              className="brandBadge"
-              transition={{ type: "spring", stiffness: 340, damping: 28 }}
-            >
-              <Smartphone />
+            {catalog.shop.logo ? (
+              <motion.img
+                layoutId="brand-mark"
+                src={catalog.shop.logo}
+                alt={catalog.shop.name}
+                className="shopLogoMark"
+                transition={{ type: "spring", stiffness: 340, damping: 28 }}
+              />
+            ) : (
+              <motion.span
+                layoutId="brand-mark"
+                className="brandBadge"
+                transition={{ type: "spring", stiffness: 340, damping: 28 }}
+              >
+                <Smartphone />
+              </motion.span>
+            )}
+            <motion.span layoutId="brand-text" className="brandNameText">
+              {catalog.shop.name || "iStore"}
             </motion.span>
-            <motion.span layoutId="brand-text">iStore</motion.span>
             <button className="mobile" onClick={() => toggle(false)}>
               <X />
             </button>
@@ -522,7 +558,7 @@ export default function Workspace({
             <div className="avatar">{u.name.slice(0, 2).toUpperCase()}</div>
             <div>
               <strong>{u.name}</strong>
-              <small>{u.role === "admin" ? "Administrator" : "Staff"}</small>
+              <small>{u.role === "admin" ? "Master" : "Karyawan"}</small>
             </div>
             <button
               aria-label="Keluar"
@@ -596,6 +632,18 @@ export default function Workspace({
             </motion.div>
           </main>
         </div>
+        <footer className="appFooter">
+          <div className="copyrightPill">
+            <img
+              src="/daysheet-logo.png"
+              alt="DaySheet.id"
+              decoding="async"
+            />
+            <span>
+              Copyright &copy; 2027 by <b>DaySheet.id</b>
+            </span>
+          </div>
+        </footer>
         <BottomNav page={page} menu={() => toggle(true)} />
         {modal &&
           (modal.type === "logout" ? (

@@ -302,6 +302,64 @@ export default function Financial() {
             </section>
           </div>
 
+          {/* Keuntungan Penjualan per Bulan (Modal vs Harga Jual) */}
+          <section className="panel padded">
+            <div className="row" style={{ marginBottom: 14 }}>
+              <div>
+                <h2 className="flex items-center gap-2">
+                  <TrendingUp /> Keuntungan Penjualan per Bulan (Modal vs Harga
+                  Jual)
+                </h2>
+                <small>
+                  Perbandingan total modal unit terjual dan total harga jual
+                  setiap bulan.
+                </small>
+              </div>
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table className="finTable">
+                <thead>
+                  <tr>
+                    <th>Bulan</th>
+                    <th className="amount">Transaksi</th>
+                    <th className="amount">Unit Terjual</th>
+                    <th className="amount">Total Modal</th>
+                    <th className="amount">Total Harga Jual</th>
+                    <th className="amount">Keuntungan</th>
+                    <th className="amount">Margin</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(data.monthlyProfit || []).length ? (
+                    data.monthlyProfit.map((m: Row) => (
+                      <tr key={m.month}>
+                        <td>
+                          <b>{m.month}</b>
+                        </td>
+                        <td className="amount">{m.txCount}</td>
+                        <td className="amount">{m.unitsSold} unit</td>
+                        <td className="amount">{rupiah(m.totalCost)}</td>
+                        <td className="amount">{rupiah(m.totalSales)}</td>
+                        <td className="amount">
+                          <b>{rupiah(m.grossProfit)}</b>
+                        </td>
+                        <td className="amount">
+                          <span className="finMargin">{m.margin}%</span>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: "center" }}>
+                        Belum ada penjualan pada periode terpilih.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
           {/* Rincian Rekening & Komposisi Aset Persediaan */}
           <div className="finTwoCol">
             <section className="panel padded">

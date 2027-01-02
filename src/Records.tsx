@@ -18,6 +18,7 @@ import {
   ArrowLeft,
   FileText,
   ArrowRightLeft,
+  Eye,
   Pencil,
   Trash2,
 } from "lucide-react";
@@ -51,9 +52,9 @@ const add: Record<string, [string, string]> = {
   incoming: ["receive", "Barang masuk"],
   outgoing: ["pos", "Penjualan baru"],
   sales: ["pos", "Penjualan baru"],
-  counts: ["count", "Sesi opname"],
-  adjustments: ["adjust", "Ajukan koreksi"],
-  transfers: ["transfer", "Transfer unit"],
+  counts: ["count", "Cek fisik baru"],
+  adjustments: ["adjust", "Ubah status unit"],
+  transfers: ["transfer", "Pindah gudang"],
   returns: ["pickReturn", "Retur baru"],
   trades: ["pos", "Tukar tambah"],
   users: ["user", "Tambah pengguna"],
@@ -183,6 +184,14 @@ export default function Records({
     ...(kind === "warranties" && !report && !embedded && !params.archive
       ? { status: "Active" }
       : {}),
+    ...(kind === "returns" &&
+    !report &&
+    !embedded &&
+    !params.archive &&
+    !params.direction &&
+    !params.status
+      ? { status: "Pending" }
+      : {}),
     ...params,
     sort: "date",
     dir: params.dir || "desc",
@@ -225,9 +234,13 @@ export default function Records({
       ? fieldsShown
       : fieldsShown.slice(0, kind === "units" ? 9 : kind === "returns" ? 9 : 8);
   const multi = !report && kind === "units" && can("operations");
-  const nominal = fieldsShown.filter(
-    (k) => monetary.includes(k) && stats[k] !== undefined,
-  );
+  const nominal =
+    !can("finance") &&
+    ["outgoing", "sales", "payments", "profit"].includes(kind)
+      ? []
+      : fieldsShown.filter(
+          (k) => monetary.includes(k) && stats[k] !== undefined,
+        );
   const related = { ...filters, kind, report: undefined };
   const label =
     report && reports[kind] ? reports[kind] : reportNames[kind] || kind;
@@ -241,14 +254,14 @@ export default function Records({
   ].includes(kind)
     ? {
         units: "Semua unit",
-        overview: "Ringkasan",
-        counts: "Opname",
-        adjustments: "Koreksi",
-        transfers: "Transfer",
+        overview: "Ringkasan stok",
+        counts: "Cek fisik stok",
+        adjustments: "Ubah status",
+        transfers: "Pindah gudang",
       }
     : ["payments", "account", "method"].includes(kind)
       ? {
-          account: "Rekening & kas",
+          account: "Kas & rekening",
           payments: "Mutasi",
           method: "Metode pembayaran",
         }
@@ -377,6 +390,12 @@ export default function Records({
             <>
               {tab(
                 "returns",
+                "Menunggu persetujuan",
+                { status: "Pending" },
+                f.status === "Pending" && !f.direction && !f.archive,
+              )}
+              {tab(
+                "returns",
                 "Dari pelanggan",
                 { direction: "Customer" },
                 f.direction === "Customer",
@@ -387,7 +406,12 @@ export default function Records({
                 { direction: "Supplier" },
                 f.direction === "Supplier",
               )}
-              {tab("returns", "Arsip semua retur", {}, !f.direction)}
+              {tab(
+                "returns",
+                "Arsip selesai",
+                { archive: 1 },
+                !!f.archive,
+              )}
             </>
           )}
           {kind === "warranties" && (
@@ -406,8 +430,30 @@ export default function Records({
             ))}
           {["outgoing", "sales"].includes(kind) && (
             <>
-              {tab("outgoing", "Semua invoice", {}, !f.due)}
-              {tab("outgoing", "Sisa tagihan", { due: 1 }, !!f.due)}
+              {tab(
+                "outgoing",
+                "Belum lunas",
+                {},
+                !f.archive && !f.cancelled && !f.all,
+              )}
+              {tab(
+                "outgoing",
+                "Arsip lunas",
+                { archive: 1 },
+                !!f.archive,
+              )}
+              {tab(
+                "outgoing",
+                "Arsip batal / retur",
+                { cancelled: 1 },
+                !!f.cancelled,
+              )}
+              {tab(
+                "outgoing",
+                "Semua periode",
+                { all: 1, ...(f.from ? { from: f.from } : {}), ...(f.to ? { to: f.to } : {}) },
+                !!f.all,
+              )}
               {tab("payments", "Pembayaran")}
             </>
           )}
@@ -635,7 +681,7 @@ export default function Records({
                       )}
                     </th>
                   ))}
-                  <th />
+                  <th className="actionsCol">Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -693,107 +739,176 @@ export default function Records({
                         </td>
                       ))}
                       <td className="rowActions">
-                        {v.active && (
+                        <div className="actionGroup">
+                          {v.active && (
+                            <button
+                              type="button"
+                              title="Ringkasan cepat"
+                              aria-label="Ringkasan unit"
+                              aria-expanded={v.expanded === r.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                v.expand(v.expanded === r.id ? "" : r.id);
+                              }}
+                            >
+                              <Plus />
+                            </button>
+                          )}
                           <button
-                            aria-label="Ringkasan unit"
-                            aria-expanded={v.expanded === r.id}
+                            type="button"
+                            className="quickView"
+                            title="Preview / Detail"
+                            aria-label={"Detail " + r.id}
                             onClick={(e) => {
                               e.stopPropagation();
-                              v.expand(v.expanded === r.id ? "" : r.id);
+                              open("detail", { kind, record: r });
                             }}
                           >
-                            <Plus />
+                            <Eye />
                           </button>
-                        )}
-                        {!report &&
-                          can("manage") &&
-                          (() => {
-                            const editAct =
-                              ["sales", "outgoing", "profit"].includes(kind) &&
-                              !["Cancelled", "Refunded"].includes(r.status)
-                                ? "editSale"
-                                : kind === "incoming" && r.status === "Final"
-                                  ? "editReceipt"
-                                  : kind === "payments" &&
-                                      r.sale &&
-                                      r.amount > 0 &&
-                                      r.method &&
-                                      r.method !== "payment_methods-7" &&
-                                      r.status !== "Cancelled"
-                                    ? "editPayment"
-                                    : kind === "returns" &&
-                                        r.status !== "Cancelled"
-                                      ? "editReturn"
-                                      : kind === "trades" &&
-                                          r.status === "Under Inspection"
-                                        ? "editTrade"
-                                        : kind === "warranties" &&
-                                            ["Active", "Expired"].includes(
-                                              r.status,
-                                            )
-                                          ? "editWarranty"
-                                          : kind === "claims" &&
-                                              r.status !== "Cancelled"
-                                            ? "editClaim"
-                                            : "";
-                            const delAct =
-                              ["sales", "outgoing", "profit"].includes(kind) &&
-                              !["Cancelled", "Refunded"].includes(r.status) &&
-                              !r.returned
-                                ? "void"
-                                : kind === "incoming" && r.status === "Final"
-                                  ? "cancelIn"
-                                  : kind === "payments" &&
-                                      r.sale &&
-                                      r.amount > 0 &&
-                                      r.method &&
-                                      r.method !== "payment_methods-7" &&
-                                      r.status !== "Cancelled"
-                                    ? "cancelPayment"
-                                    : kind === "returns" &&
-                                        r.status !== "Cancelled" &&
-                                        r.status !== "Approved"
-                                      ? "cancelReturn"
-                                      : kind === "claims" &&
+                          {!report &&
+                            (can("operations") || can("manage")) &&
+                            (() => {
+                              const isAdmin = can("manage");
+                              const isOp = can("operations") || isAdmin;
+                              const editAct =
+                                isOp &&
+                                ["sales", "outgoing", "profit"].includes(
+                                  kind,
+                                ) &&
+                                !["Cancelled", "Refunded"].includes(r.status)
+                                  ? "editSale"
+                                  : isOp &&
+                                      kind === "incoming" &&
+                                      r.status === "Final"
+                                    ? "editReceipt"
+                                    : isOp &&
+                                        ["units", "overview"].includes(kind) &&
+                                        r.status !== "Sold"
+                                      ? "editUnit"
+                                      : isOp &&
+                                          kind === "payments" &&
+                                          r.sale &&
+                                          r.amount > 0 &&
+                                          r.method &&
+                                          r.method !== "payment_methods-7" &&
                                           r.status !== "Cancelled"
-                                        ? "cancelClaim"
-                                        : "";
-                            return (
-                              <>
-                                {editAct && (
-                                  <button
-                                    type="button"
-                                    className="quickEdit"
-                                    title="Edit transaksi"
-                                    aria-label={"Edit " + r.id}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      open(editAct, { ...r, kind });
-                                    }}
-                                  >
-                                    <Pencil />
-                                  </button>
-                                )}
-                                {delAct && (
-                                  <button
-                                    type="button"
-                                    className="quickDelete"
-                                    title="Batalkan transaksi"
-                                    aria-label={"Batalkan " + r.id}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      open(delAct, { ...r, kind });
-                                    }}
-                                  >
-                                    <Trash2 />
-                                  </button>
-                                )}
-                              </>
-                            );
-                          })()}
-                        <button aria-label={"Detail " + r.id}>
-                          <ChevronRight />
-                        </button>
+                                        ? "editPayment"
+                                        : isOp &&
+                                            kind === "returns" &&
+                                            r.status !== "Cancelled"
+                                          ? "editReturn"
+                                          : isOp &&
+                                              kind === "trades" &&
+                                              r.status === "Under Inspection"
+                                            ? "editTrade"
+                                            : isOp &&
+                                                kind === "warranties" &&
+                                                ["Active", "Expired"].includes(
+                                                  r.status,
+                                                )
+                                              ? "editWarranty"
+                                              : isOp &&
+                                                  kind === "claims" &&
+                                                  r.status !== "Cancelled"
+                                                ? "editClaim"
+                                                : isOp &&
+                                                    kind === "counts" &&
+                                                    r.status === "Draft"
+                                                  ? "count"
+                                                  : isAdmin && kind === "users"
+                                                    ? "user"
+                                                    : isAdmin &&
+                                                        isMaster &&
+                                                        kind !== "condition"
+                                                      ? "master"
+                                                      : "";
+                              const delAct =
+                                isOp &&
+                                ["sales", "outgoing", "profit"].includes(
+                                  kind,
+                                ) &&
+                                !["Cancelled", "Refunded"].includes(r.status) &&
+                                !r.returned
+                                  ? "void"
+                                  : isOp &&
+                                      kind === "incoming" &&
+                                      r.status === "Final"
+                                    ? "cancelIn"
+                                    : isOp &&
+                                        kind === "payments" &&
+                                        r.sale &&
+                                        r.amount > 0 &&
+                                        r.method &&
+                                        r.method !== "payment_methods-7" &&
+                                        r.status !== "Cancelled"
+                                      ? "cancelPayment"
+                                      : isOp &&
+                                          kind === "returns" &&
+                                          r.status !== "Cancelled" &&
+                                          r.status !== "Approved"
+                                        ? "cancelReturn"
+                                        : isOp && kind === "counts"
+                                          ? "deleteCount"
+                                          : isOp &&
+                                              ["units", "overview"].includes(
+                                                kind,
+                                              ) &&
+                                              r.receipt &&
+                                              r.status !== "Sold"
+                                            ? "deleteUnit"
+                                            : isOp &&
+                                                kind === "claims" &&
+                                                r.status !== "Cancelled"
+                                              ? "cancelClaim"
+                                              : isOp &&
+                                                  r.status === "Cancelled" &&
+                                                  [
+                                                    "incoming",
+                                                    "sales",
+                                                    "outgoing",
+                                                    "profit",
+                                                    "payments",
+                                                    "returns",
+                                                    "claims",
+                                                    "trades",
+                                                  ].includes(kind)
+                                                ? "purgeRecord"
+                                                : "";
+                              return (
+                                <>
+                                  {editAct && (
+                                    <button
+                                      type="button"
+                                      className="quickEdit"
+                                      title="Edit data"
+                                      aria-label={"Edit " + r.id}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        open(editAct, { ...r, kind });
+                                      }}
+                                    >
+                                      <Pencil />
+                                    </button>
+                                  )}
+                                  {delAct && (
+                                    <button
+                                      type="button"
+                                      className="quickDelete"
+                                      title="Hapus / Batalkan"
+                                      aria-label={"Hapus " + r.id}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        open(delAct, { ...r, kind });
+                                      }}
+                                    >
+                                      <Trash2 />
+                                    </button>
+                                  )}
+                                </>
+                              );
+                            })()}
+                        </div>
                       </td>
                     </tr>
                   );

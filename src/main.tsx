@@ -96,45 +96,81 @@ function AmbientWaves() {
 }
 
 function Splash({ percent, text }: { percent: number; text: string }) {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    let raf = 0;
+    let current = shown;
+    function tick() {
+      const diff = percent - current;
+      if (Math.abs(diff) < 0.6) {
+        setShown(percent);
+        return;
+      }
+      current += Math.max(0.8, diff * 0.16);
+      if (current > percent) current = percent;
+      setShown(Math.round(current));
+      raf = requestAnimationFrame(tick);
+    }
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [percent]);
+
   return (
     <motion.div
       key="splash"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0, scale: 0.98 }}
-      transition={{ duration: 0.22 }}
+      exit={{ opacity: 0, scale: 0.985 }}
+      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
       className="splash obsidianSplash"
     >
       <AmbientWaves />
-      <div className="splashBox">
-        <div className="brand">
-          <motion.span
-            layoutId="brand-mark"
-            className="brandBadge"
-            animate={{ scale: [1, 1.06, 1] }}
-            transition={{
-              scale: { duration: 1.4, repeat: Infinity, ease: "easeInOut" },
-              layout: { type: "spring", stiffness: 340, damping: 28 },
-            }}
-          >
-            <Smartphone />
-          </motion.span>
-          <motion.span layoutId="brand-text">iStore</motion.span>
+      <motion.div
+        className="splashBox splashCard"
+        initial={{ opacity: 0, y: 12, scale: 0.97 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+      >
+        <div className="splashHeader">
+          <div className="brand">
+            <motion.span
+              layoutId="brand-mark"
+              className="brandBadge"
+              animate={{ scale: [1, 1.07, 1] }}
+              transition={{
+                scale: { duration: 1.6, repeat: Infinity, ease: "easeInOut" },
+                layout: { type: "spring", stiffness: 320, damping: 28 },
+              }}
+            >
+              <Smartphone />
+            </motion.span>
+            <motion.span layoutId="brand-text">iStore</motion.span>
+          </div>
+          <span className="splashPct">{shown}%</span>
         </div>
         <div className="track obsidianTrack">
           <motion.i
-            initial={{ width: "0%" }}
-            animate={{ width: percent + "%" }}
-            transition={{ type: "spring", stiffness: 120, damping: 22 }}
+            style={{ width: shown + "%" }}
+            transition={{ ease: "linear", duration: 0.08 }}
           />
         </div>
-        <div className="row">
+        <div className="row splashMeta">
           <small>{text}</small>
-          <small style={{ fontVariantNumeric: "tabular-nums" }}>
-            {percent}%
+          <small className="splashStatusDot">
+            <i /> Terhubung
           </small>
         </div>
-      </div>
+        <div className="splashPowered">
+          <img
+            src="/daysheet-logo.png"
+            alt="DaySheet.id"
+            className="splashDsLogo"
+          />
+          <span>
+            Powered by <b>DaySheet.id</b>
+          </span>
+        </div>
+      </motion.div>
     </motion.div>
   );
 }
@@ -339,7 +375,14 @@ function Login({ done }: { done: () => Promise<void> }) {
           </Button>
 
           <div className="loginFoot">
-            iStore Retail Workspace &middot; Akses kasir &amp; gudang
+            <img
+              src="/daysheet-logo.png"
+              alt="DaySheet.id"
+              className="loginDsLogo"
+            />
+            <span>
+              Copyright &copy; 2027 by <b>DaySheet.id</b>
+            </span>
           </div>
         </form>
       </section>
@@ -354,10 +397,24 @@ function App() {
     [data, set] = useState<Row>();
   async function enter(fromLogin = false) {
     step(2);
-    mark(fromLogin ? 18 : 25);
+    mark(0);
     try {
       const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-      const minLoad = fromLogin ? wait(760) : Promise.resolve();
+      if (fromLogin) {
+        await wait(60);
+        mark(24);
+      } else {
+        mark(30);
+      }
+      const minLoad = fromLogin
+        ? (async () => {
+            await wait(240);
+            mark((p) => Math.max(p, 52));
+            await wait(280);
+            mark((p) => Math.max(p, 84));
+            await wait(260);
+          })()
+        : Promise.resolve();
       const [catalog] = await Promise.all([
         api("catalog").then((d) => {
           mark((p) => Math.max(p, 68));
@@ -369,7 +426,7 @@ function App() {
       mark(100);
       set(catalog);
       step(3);
-      await wait(fromLogin ? 220 : 60);
+      await wait(fromLogin ? 320 : 80);
       step(4);
     } catch (e) {
       fail((e as Error).message);
@@ -406,9 +463,11 @@ function App() {
         stage === 0
           ? "Memeriksa sesi…"
           : stage === 2
-            ? progress < 60
-              ? "Memuat katalog & stok…"
-              : "Menyiapkan ruang kerja…"
+            ? progress < 40
+              ? "Menghubungkan database…"
+              : progress < 78
+                ? "Memuat katalog & stok…"
+                : "Menyiapkan ruang kerja…"
             : "Siap!"
       }
     />

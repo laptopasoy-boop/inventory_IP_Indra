@@ -162,30 +162,7 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
   ensure(
     admin ||
       (can(tx.actor, "operations") &&
-        ![
-          "master",
-          "user",
-          "settings",
-          "approve",
-          "editUnit",
-          "cancelIn",
-          "void",
-          "deleteUnit",
-          "editReceipt",
-          "editSale",
-          "editWarranty",
-          "cancelPayment",
-          "editPayment",
-          "cancelSupplierReturn",
-          "editReturn",
-          "archiveReturn",
-          "editTrade",
-          "cancelReturn",
-          "cancelClaim",
-          "editClaim",
-          "acceptReturn",
-          "acceptTrade",
-        ].includes(a)),
+        !["master", "user", "settings", "approve"].includes(a)),
     "Akses ditolak.",
     403,
   );
@@ -216,6 +193,55 @@ export async function command(tx: Tx, p: Row): Promise<Row> {
   }
   if (a === "receive") return receive(tx, p);
   if (a === "count") return count(tx, p);
+  if (a === "deleteCount") {
+    const c = await tx.get("counts", p.id, p.version);
+    const note = text.parse(p.note);
+    tx.add("DELETE FROM stock_opname_details WHERE session_id=?", c.id);
+    tx.add("DELETE FROM stock_opname_sessions WHERE id=?", c.id);
+    return { id: c.id, note };
+  }
+  if (a === "purgeRecord") {
+    const kind = z
+      .enum([
+        "incoming",
+        "sales",
+        "outgoing",
+        "profit",
+        "payments",
+        "returns",
+        "claims",
+        "trades",
+      ])
+      .parse(p.kind);
+    const k = ["outgoing", "profit"].includes(kind) ? "sales" : kind;
+    const row = await tx.get(k, p.id, p.version);
+    ensure(
+      row.status === "Cancelled",
+      "Hanya data berstatus Dibatalkan yang bisa dihapus permanen.",
+    );
+    const note = text.parse(p.note);
+    if (k === "incoming") {
+      tx.add("DELETE FROM stock_in_details WHERE receipt_id=?", row.id);
+      tx.add("DELETE FROM stock_in_transactions WHERE id=?", row.id);
+    } else if (k === "sales") {
+      tx.add("DELETE FROM sale_details WHERE sale_id=?", row.id);
+      tx.add("DELETE FROM stock_out_details WHERE sale_id=?", row.id);
+      tx.add("DELETE FROM stock_out_transactions WHERE id=?", row.id);
+      tx.add("DELETE FROM warranty_records WHERE sale_id=? AND status='Cancelled'", row.id);
+      tx.add("DELETE FROM payments WHERE sale_id=? AND status='Cancelled'", row.id);
+      tx.add("DELETE FROM trade_in_transactions WHERE sale_id=? AND status='Cancelled'", row.id);
+      tx.add("DELETE FROM sales WHERE id=?", row.id);
+    } else if (k === "payments") {
+      tx.add("DELETE FROM payments WHERE id=?", row.id);
+    } else if (k === "returns") {
+      tx.add("DELETE FROM returns WHERE id=?", row.id);
+    } else if (k === "claims") {
+      tx.add("DELETE FROM warranty_claims WHERE id=?", row.id);
+    } else if (k === "trades") {
+      tx.add("DELETE FROM trade_in_transactions WHERE id=?", row.id);
+    }
+    return { id: row.id, note };
+  }
   if (a === "editReceipt" || a === "cancelIn") {
     const receipt = await tx.get("incoming", p.id, p.version);
     ensure(receipt.status === "Final", "Penerimaan sudah dibatalkan.");

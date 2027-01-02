@@ -20,6 +20,32 @@ function file(blob: Blob, name: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
+function drawShopLogo(pdf: any, c: Row, x: number, y: number, size: number) {
+  if (c.shop?.logo) {
+    try {
+      const fmt = c.shop.logo.includes("image/jpeg")
+        ? "JPEG"
+        : c.shop.logo.includes("image/webp")
+          ? "WEBP"
+          : "PNG";
+      pdf.addImage(c.shop.logo, fmt, x, y, size, size);
+      return;
+    } catch {
+      // fallback to default icon
+    }
+  }
+  pdf.setFillColor("#2563eb").roundedRect(x, y, size, size, 2.2, 2.2, "F");
+  pdf.setDrawColor("#ffffff").setLineWidth(0.55);
+  pdf.roundedRect(
+    x + size * 0.27,
+    y + size * 0.19,
+    size * 0.46,
+    size * 0.62,
+    0.8,
+    0.8,
+    "S",
+  );
+}
 export async function download(
   kind: string,
   filters: Row,
@@ -89,21 +115,279 @@ export async function download(
   });
   const width = pdf.internal.pageSize.getWidth(),
     height = pdf.internal.pageSize.getHeight();
-  const summary = invoice
-    ? [
-        ["Total", rupiah(invoice.total)],
-        ["Dibayar", rupiah(invoice.paid)],
-        ["Sisa", rupiah(invoice.balance)],
-      ]
-    : [
-        ["Jumlah data", String(stats.count)],
-        ...keys
-          .filter((k) => monetary.includes(k) && stats[k] != null)
-          .map((k) => [labels[k], rupiah(stats[k])]),
-      ];
-  const pages: string[][] = [];
-  if (invoice) pages.push(["model", "imei", "end", "price", "net"]);
-  else {
+
+  if (invoice) {
+    // Boutique Apple-retail Kwitansi / Invoice PDF layout
+    const statusText = statuses[invoice.status] || invoice.status;
+    const statusColors: Record<string, [string, string]> = {
+      Paid: ["#dcfce7", "#15803d"],
+      Partial: ["#fef3c7", "#b45309"],
+      Unpaid: ["#fee2e2", "#b91c1c"],
+      Cancelled: ["#f1f5f9", "#475569"],
+      Refunded: ["#f3e8ff", "#7e22ce"],
+    };
+    const [badgeBg, badgeFg] = statusColors[invoice.status] || [
+      "#eff6ff",
+      "#1d4ed8",
+    ];
+
+    // Top royal-blue accent bar
+    pdf.setFillColor("#1d4ed8").rect(0, 0, width, 4.5, "F");
+
+    // Brand & Shop Info (left)
+    drawShopLogo(pdf, c, 16, 13, 12);
+    pdf
+      .setTextColor("#0f172a")
+      .setFont("helvetica", "bold")
+      .setFontSize(16)
+      .text(c.shop.name, 32, 19.2, { maxWidth: 95 });
+    pdf
+      .setTextColor("#64748b")
+      .setFont("helvetica", "normal")
+      .setFontSize(8.5)
+      .text(
+        [c.shop.address, c.shop.phone].filter(Boolean).join(" · ") ||
+          "Bukti Transaksi Resmi",
+        32,
+        24.5,
+        { maxWidth: 100 },
+      );
+
+    // Invoice Title & Status Pill (right)
+    pdf
+      .setTextColor("#0f172a")
+      .setFont("helvetica", "bold")
+      .setFontSize(15)
+      .text("KWITANSI PEMBAYARAN", width - 16, 18.5, { align: "right" });
+    pdf
+      .setTextColor("#64748b")
+      .setFont("helvetica", "normal")
+      .setFontSize(8.5)
+      .text(invoice.id, width - 16, 24, { align: "right" });
+
+    // Status pill badge
+    const pillW = Math.max(26, pdf.getTextWidth(statusText.toUpperCase()) + 10);
+    pdf
+      .setFillColor(badgeBg)
+      .roundedRect(width - 16 - pillW, 27, pillW, 6.5, 3.2, 3.2, "F");
+    pdf
+      .setTextColor(badgeFg)
+      .setFont("helvetica", "bold")
+      .setFontSize(7.5)
+      .text(statusText.toUpperCase(), width - 16 - pillW / 2, 31.3, {
+        align: "center",
+      });
+
+    // Hairline divider
+    pdf
+      .setDrawColor("#e2e8f0")
+      .setLineWidth(0.35)
+      .line(16, 38, width - 16, 38);
+
+    // 2-Column Customer & Transaction Metadata Card
+    pdf
+      .setFillColor("#f8fafc")
+      .setDrawColor("#e2e8f0")
+      .setLineWidth(0.3)
+      .roundedRect(16, 43, width - 32, 26, 3, 3, "FD");
+
+    pdf
+      .setTextColor("#64748b")
+      .setFont("helvetica", "bold")
+      .setFontSize(7.5)
+      .text("DITAGIHKAN KEPADA", 21, 49.5);
+    pdf
+      .setTextColor("#0f172a")
+      .setFont("helvetica", "bold")
+      .setFontSize(11)
+      .text(invoice.customerName || "—", 21, 56);
+    pdf
+      .setTextColor("#475569")
+      .setFont("helvetica", "normal")
+      .setFontSize(8.8)
+      .text("Telp / WA: " + (invoice.phone || "—"), 21, 62.5);
+
+    pdf
+      .setTextColor("#64748b")
+      .setFont("helvetica", "bold")
+      .setFontSize(7.5)
+      .text("DETAIL TRANSAKSI", width / 2 + 6, 49.5);
+    pdf
+      .setTextColor("#334155")
+      .setFont("helvetica", "normal")
+      .setFontSize(8.5)
+      .text("Tanggal: " + invoice.date, width / 2 + 6, 56);
+    pdf.text(
+      invoice.due
+        ? "Jatuh Tempo: " + invoice.due
+        : "Petugas: " + (c.names[invoice.createdBy] || c.user.name),
+      width / 2 + 6,
+      62.5,
+    );
+
+    // Crisp Item Table
+    autoTable(pdf, {
+      startY: 76,
+      margin: { left: 16, right: 16, bottom: 20 },
+      head: [["No", "Unit & Spesifikasi", "IMEI", "Garansi s/d", "Harga", "Subtotal"]],
+      body: (invoice.items || []).map((it: Row, idx: number) => [
+        String(idx + 1),
+        (it.label || c.names[it.model] || it.unit) +
+          (it.returned ? " (Diretur)" : ""),
+        it.imei ? format(c, "imei", it.imei) : "—",
+        it.end ? format(c, "end", it.end) : "—",
+        rupiah(it.price),
+        rupiah(it.net ?? it.price),
+      ]),
+      theme: "grid",
+      styles: {
+        fontSize: 8.8,
+        cellPadding: 3.4,
+        textColor: "#1e293b",
+        lineColor: "#e2e8f0",
+        lineWidth: 0.25,
+        valign: "middle",
+      },
+      headStyles: {
+        fillColor: "#0f2347",
+        textColor: "#ffffff",
+        fontStyle: "bold",
+        fontSize: 8.3,
+      },
+      alternateRowStyles: { fillColor: "#f8fafc" },
+      columnStyles: {
+        0: { halign: "center", cellWidth: 10 },
+        2: { halign: "center", cellWidth: 24 },
+        3: { halign: "center", cellWidth: 28 },
+        4: { halign: "right", cellWidth: 32 },
+        5: { halign: "right", cellWidth: 32, fontStyle: "bold" },
+      },
+    });
+
+    // Bottom 2-column section: Left = Notes & Warranty Terms, Right = Totals Breakdown
+    let yAfter = (pdf as any).lastAutoTable.finalY + 8;
+    if (yAfter > height - 88) {
+      pdf.addPage();
+      yAfter = 20;
+    }
+
+    // Left: Notes & Warranty Box
+    const leftW = 86;
+    pdf
+      .setFillColor("#f8fafc")
+      .setDrawColor("#e2e8f0")
+      .setLineWidth(0.25)
+      .roundedRect(16, yAfter, leftW, 44, 2.5, 2.5, "FD");
+    pdf
+      .setTextColor("#0f172a")
+      .setFont("helvetica", "bold")
+      .setFontSize(8.2)
+      .text("CATATAN & KETENTUAN GARANSI", 20, yAfter + 6.5);
+    pdf
+      .setTextColor("#475569")
+      .setFont("helvetica", "normal")
+      .setFontSize(7.8);
+    const notesText = [
+      invoice.note ? "Catatan: " + invoice.note : "",
+      invoice.trade
+        ? "Tukar tambah: " +
+          (c.names[invoice.tradeModel] || "HP lama") +
+          " (" +
+          rupiah(invoice.tradeValue) +
+          ")"
+        : "",
+      "Simpan kwitansi ini sebagai bukti transaksi resmi dan syarat klaim garansi. Garansi berlaku sesuai tanggal pada masing-masing unit.",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    pdf.text(notesText, 20, yAfter + 12.5, {
+      maxWidth: leftW - 8,
+      lineHeightFactor: 1.4,
+    });
+
+    // Right: Totals Breakdown Table
+    const rightX = 16 + leftW + 8;
+    const rightW = width - 16 - rightX;
+    const totalRows: [string, string, boolean?][] = [
+      ["Subtotal", rupiah(invoice.subtotal)],
+      ...(invoice.discount
+        ? [["Diskon", "-" + rupiah(invoice.discount)] as [string, string]]
+        : []),
+      ...(invoice.fees
+        ? [["Biaya Tambahan", rupiah(invoice.fees)] as [string, string]]
+        : []),
+      ...(invoice.tradeValue
+        ? [["Potongan Tukar Tambah", "-" + rupiah(invoice.tradeValue)] as [string, string]]
+        : []),
+      ...(invoice.refund
+        ? [["Pengembalian (Retur)", "-" + rupiah(invoice.refund)] as [string, string]]
+        : []),
+      ["Total Tagihan", rupiah(invoice.total), true],
+      ["Sudah Dibayar", rupiah(invoice.paid)],
+      ["Sisa Tagihan", rupiah(invoice.balance), invoice.balance > 0],
+    ];
+    let ry = yAfter;
+    totalRows.forEach(([lbl, val, hi]) => {
+      if (hi) {
+        pdf
+          .setFillColor(lbl === "Total Tagihan" ? "#0f2347" : "#fef2f2")
+          .roundedRect(rightX, ry, rightW, 8.2, 1.8, 1.8, "F");
+        pdf
+          .setTextColor(lbl === "Total Tagihan" ? "#ffffff" : "#b91c1c")
+          .setFont("helvetica", "bold")
+          .setFontSize(8.8);
+      } else {
+        pdf
+          .setDrawColor("#e2e8f0")
+          .setLineWidth(0.2)
+          .line(rightX, ry + 7.2, rightX + rightW, ry + 7.2);
+        pdf
+          .setTextColor("#475569")
+          .setFont("helvetica", "normal")
+          .setFontSize(8.4);
+      }
+      pdf.text(lbl, rightX + 3, ry + 5.4);
+      pdf
+        .setFont("helvetica", hi ? "bold" : "normal")
+        .text(val, rightX + rightW - 3, ry + 5.4, { align: "right" });
+      ry += hi ? 9.6 : 7.6;
+    });
+
+    // Signature block
+    const sigY = Math.max(yAfter + 56, ry + 14);
+    if (sigY < height - 28) {
+      pdf
+        .setTextColor("#64748b")
+        .setFont("helvetica", "normal")
+        .setFontSize(8.2);
+      pdf.text("Penerima / Pelanggan,", 42, sigY, { align: "center" });
+      pdf.text("Hormat kami, " + c.shop.name, width - 46, sigY, {
+        align: "center",
+      });
+      pdf
+        .setDrawColor("#cbd5e1")
+        .setLineWidth(0.3)
+        .line(22, sigY + 18, 62, sigY + 18)
+        .line(width - 66, sigY + 18, width - 26, sigY + 18);
+      pdf
+        .setTextColor("#0f172a")
+        .setFont("helvetica", "bold")
+        .setFontSize(8.2);
+      pdf.text(invoice.customerName || "Pelanggan", 42, sigY + 23, {
+        align: "center",
+      });
+      pdf.text(c.names[invoice.createdBy] || c.user.name, width - 46, sigY + 23, {
+        align: "center",
+      });
+    }
+  } else {
+    const summary = [
+      ["Jumlah data", String(stats.count)],
+      ...keys
+        .filter((k) => monetary.includes(k) && stats[k] != null)
+        .map((k) => [labels[k], rupiah(stats[k])]),
+    ];
+    const pages: string[][] = [];
     const reference = keys.includes("id")
       ? "id"
       : keys.includes("sale")
@@ -112,161 +396,128 @@ export async function download(
     const rest = keys.filter((k) => k !== reference);
     for (let i = 0; i < rest.length; i += 7)
       pages.push([reference, ...rest.slice(i, i + 7)]);
-  }
-  const top = invoice ? 99 : 46 + 17 * Math.ceil(summary.length / 4);
-  for (const [section, cols] of pages.entries()) {
-    if (section) pdf.addPage();
-    const rows: Row[] = invoice ? invoice.items : records;
-    autoTable(pdf, {
-      head: [
-        cols.map((k) => (k === "date" ? dateLabel(kind) : labels[k] || k)),
-      ],
-      body: rows.map((r) =>
-        cols.map((k) =>
-          invoice && k === "model"
-            ? r.label + (r.returned ? " (Retur)" : "")
-            : format(c, k, r[k]),
+    const top = 46 + 17 * Math.ceil(summary.length / 4);
+    for (const [section, cols] of pages.entries()) {
+      if (section) pdf.addPage();
+      autoTable(pdf, {
+        head: [
+          cols.map((k) => (k === "date" ? dateLabel(kind) : labels[k] || k)),
+        ],
+        body: records.map((r) => cols.map((k) => format(c, k, r[k]))),
+        margin: { top, left: 13, right: 13, bottom: 18 },
+        startY: top,
+        theme: "striped",
+        styles: {
+          fontSize: 8.2,
+          cellPadding: 2.6,
+          textColor: "#1e293b",
+          overflow: "linebreak",
+          valign: "middle",
+          lineColor: "#e2e8f0",
+          lineWidth: 0.15,
+        },
+        headStyles: {
+          fillColor: "#0f2347",
+          textColor: "#ffffff",
+          fontStyle: "bold",
+        },
+        alternateRowStyles: { fillColor: "#f8fafc" },
+        rowPageBreak: "avoid",
+        showHead: "everyPage",
+        columnStyles: Object.fromEntries(
+          cols.map((k, i) => [
+            i,
+            {
+              halign: monetary.includes(k) ? "right" : "left",
+              cellWidth: monetary.includes(k)
+                ? 30
+                : k.startsWith("imei")
+                  ? 31
+                  : "auto",
+            },
+          ]),
         ),
-      ),
-      margin: { top, left: 13, right: 13, bottom: 18 },
-      startY: top,
-      theme: "striped",
-      styles: {
-        fontSize: 8.2,
-        cellPadding: 2.6,
-        textColor: "#1e293b",
-        overflow: "linebreak",
-        valign: "middle",
-        lineColor: "#e2e8f0",
-        lineWidth: 0.15,
-      },
-      headStyles: {
-        fillColor: "#0f2347",
-        textColor: "#ffffff",
-        fontStyle: "bold",
-      },
-      alternateRowStyles: { fillColor: "#f8fafc" },
-      rowPageBreak: "avoid",
-      showHead: "everyPage",
-      columnStyles: Object.fromEntries(
-        cols.map((k, i) => [
-          i,
-          {
-            halign: monetary.includes(k) ? "right" : "left",
-            cellWidth: monetary.includes(k)
-              ? 30
-              : k.startsWith("imei")
-                ? 31
-                : "auto",
-          },
-        ]),
-      ),
-      didDrawPage: () => {
-        pdf.setFillColor("#2563eb").roundedRect(13, 10, 9, 9, 2.2, 2.2, "F");
-        pdf.setDrawColor("#ffffff").setLineWidth(0.5);
-        pdf.roundedRect(15.4, 11.7, 4.2, 5.6, 0.7, 0.7, "S");
-        pdf
-          .setTextColor("#0f172a")
-          .setFont("helvetica", "bold")
-          .setFontSize(14)
-          .text(c.shop.name, 25, 16, { maxWidth: width - 92 });
-        pdf
-          .setTextColor("#64748b")
-          .setFont("helvetica", "normal")
-          .setFontSize(8)
-          .text("Dicetak " + today() + "  /  " + c.user.name, width - 13, 15, {
-            align: "right",
-            maxWidth: 60,
-          });
-        pdf
-          .setDrawColor("#e2e8f0")
-          .setLineWidth(0.3)
-          .line(13, 22, width - 13, 22);
-        pdf
-          .setTextColor("#0f172a")
-          .setFont("helvetica", "bold")
-          .setFontSize(14.5)
-          .text(title, 13, 30);
-        pdf.setTextColor("#475569").setFont("helvetica", "normal").setFontSize(9);
-        if (invoice) {
-          pdf.text(
-            invoice.date +
-              "   /   " +
-              (statuses[invoice.status] || invoice.status) +
-              "   /   " +
-              invoice.customerName +
-              "   " +
-              invoice.phone,
-            13,
-            37,
-            { maxWidth: width - 26 },
-          );
-          pdf.text(
-            [c.shop.address, c.shop.phone].filter(Boolean).join("   ·   "),
-            13,
-            49,
-            { maxWidth: width - 26 },
-          );
-          if (invoice.trade)
-            pdf.text(
-              "Tukar tambah   " +
-                (c.names[invoice.tradeModel] || "HP lama") +
-                "   /   " +
-                rupiah(invoice.tradeValue) +
-                "   /   Dibayar toko " +
-                rupiah(invoice.payout),
-              13,
-              70,
-              { maxWidth: width - 26 },
-            );
-          pdf.text(
-            "Subtotal " +
-              rupiah(invoice.subtotal) +
-              "    Diskon " +
-              rupiah(invoice.discount) +
-              "    Biaya " +
-              rupiah(invoice.fees) +
-              "    Refund " +
-              rupiah(invoice.refund),
-            13,
-            62,
-          );
-        } else
-          pdf.text(
-            "Periode: " +
-              (filters.from || "Awal") +
-              "  —  " +
-              (filters.to || "Sekarang") +
-              "   /   Bagian " +
-              (section + 1) +
-              " dari " +
-              pages.length,
-            13,
-            37,
-          );
-        const count = invoice ? 3 : 4,
-          w = (width - 26) / count;
-        summary.forEach(([key, value], i) => {
-          const x = 13 + (i % count) * w,
-            y = (invoice ? 78 : 42) + 17 * Math.floor(i / count);
-          pdf
-            .setFillColor("#f1f5f9")
-            .setDrawColor("#dbeafe")
-            .setLineWidth(0.25)
-            .roundedRect(x, y, w - 2.5, 14.5, 2, 2, "FD");
-          pdf
-            .setTextColor("#64748b")
-            .setFontSize(7.8)
-            .setFont("helvetica", "normal")
-            .text(key, x + 3, y + 5);
+        didDrawPage: () => {
+          drawShopLogo(pdf, c, 13, 9.5, 10);
           pdf
             .setTextColor("#0f172a")
-            .setFontSize(9.8)
             .setFont("helvetica", "bold")
-            .text(value, x + 3, y + 11);
-        });
-      },
-    });
+            .setFontSize(14)
+            .text(c.shop.name, 26, 14.5, { maxWidth: width - 92 });
+          if (c.shop.address || c.shop.phone) {
+            pdf
+              .setTextColor("#64748b")
+              .setFont("helvetica", "normal")
+              .setFontSize(7.8)
+              .text(
+                [c.shop.address, c.shop.phone].filter(Boolean).join(" · "),
+                26,
+                19.2,
+                { maxWidth: width - 92 },
+              );
+          }
+          pdf
+            .setTextColor("#64748b")
+            .setFont("helvetica", "normal")
+            .setFontSize(8)
+            .text(
+              "Dicetak " + today() + "  /  " + c.user.name,
+              width - 13,
+              15,
+              {
+                align: "right",
+                maxWidth: 60,
+              },
+            );
+          pdf
+            .setDrawColor("#e2e8f0")
+            .setLineWidth(0.3)
+            .line(13, 22, width - 13, 22);
+          pdf
+            .setTextColor("#0f172a")
+            .setFont("helvetica", "bold")
+            .setFontSize(14.5)
+            .text(title, 13, 30);
+          pdf
+            .setTextColor("#475569")
+            .setFont("helvetica", "normal")
+            .setFontSize(9)
+            .text(
+              "Periode: " +
+                (filters.from || "Awal") +
+                "  —  " +
+                (filters.to || "Sekarang") +
+                "   /   Bagian " +
+                (section + 1) +
+                " dari " +
+                pages.length,
+              13,
+              37,
+            );
+          const count = 4,
+            w = (width - 26) / count;
+          summary.forEach(([key, value], i) => {
+            const x = 13 + (i % count) * w,
+              y = 42 + 17 * Math.floor(i / count);
+            pdf
+              .setFillColor("#f1f5f9")
+              .setDrawColor("#dbeafe")
+              .setLineWidth(0.25)
+              .roundedRect(x, y, w - 2.5, 14.5, 2, 2, "FD");
+            pdf
+              .setTextColor("#64748b")
+              .setFontSize(7.8)
+              .setFont("helvetica", "normal")
+              .text(key, x + 3, y + 5);
+            pdf
+              .setTextColor("#0f172a")
+              .setFontSize(9.8)
+              .setFont("helvetica", "bold")
+              .text(value, x + 3, y + 11);
+          });
+        },
+      });
+    }
   }
   for (let i = 1; i <= pdf.getNumberOfPages(); i++) {
     pdf.setPage(i);
@@ -292,9 +543,11 @@ export async function download(
     if (!/^\d{8,15}$/.test(phone)) throw Error("Nomor WhatsApp tidak valid.");
     if (
       !window.confirm(
-        "Siapkan pesan untuk " +
+        "Kirim bukti pembayaran & kwitansi PDF ke WhatsApp " +
           invoice.customerName +
-          "? Siapa pun dengan tautan dapat mengunduh PDF selama 7 hari atau sampai invoice berubah. Periksa penerima sebelum menekan Kirim.",
+          " (" +
+          invoice.phone +
+          ")?",
       )
     )
       return;
@@ -312,17 +565,18 @@ export async function download(
       const data = (await r.json()) as Row;
       if (!r.ok) throw Error(data.error || "Gagal membuat tautan.");
       const message = [
-        "Halo " +
-          invoice.customerName +
-          ", terima kasih sudah berbelanja di " +
-          c.shop.name +
-          ".",
-        "Invoice " + invoice.id + " · " + invoice.date,
-        "Total " + rupiah(invoice.total) + " · Dibayar " + rupiah(invoice.paid),
+        "Halo " + invoice.customerName + ",",
+        "Terima kasih sudah berbelanja di *" + c.shop.name + "*.",
+        "",
+        "No. Kwitansi: *" + invoice.id + "*",
+        "Tanggal: " + invoice.date,
+        "Total: *" + rupiah(invoice.total) + "*",
+        "Dibayar: " + rupiah(invoice.paid),
         invoice.balance
-          ? "Sisa pembayaran " + rupiah(invoice.balance)
-          : "Pembayaran lunas.",
-        "Unduh invoice PDF (berlaku 7 hari):",
+          ? "Sisa tagihan: *" + rupiah(invoice.balance) + "*"
+          : "Status: *Lunas*",
+        "",
+        "Unduh bukti pembayaran (PDF):",
         location.origin + data.path,
       ].join("\n");
       const link =
@@ -357,14 +611,12 @@ function drawHeader(
 ) {
   const width = pdf.internal.pageSize.getWidth();
   pdf.setFillColor("#0b1b38").rect(0, 0, width, 28, "F");
-  pdf.setFillColor("#2563eb").roundedRect(14, 7, 10, 10, 2.2, 2.2, "F");
-  pdf.setDrawColor("#ffffff").setLineWidth(0.55);
-  pdf.roundedRect(16.7, 8.9, 4.6, 6.2, 0.8, 0.8, "S");
+  drawShopLogo(pdf, c, 14, 7, 12);
   pdf
     .setTextColor("#ffffff")
     .setFont("helvetica", "bold")
     .setFontSize(13)
-    .text(c.shop.name, 27, 13);
+    .text(c.shop.name, 29, 13);
   pdf
     .setTextColor("#93c5fd")
     .setFont("helvetica", "normal")
@@ -372,8 +624,8 @@ function drawHeader(
     .text(
       [c.shop.address, c.shop.phone].filter(Boolean).join(" · ") ||
         "Laporan Resmi Usaha",
-      27,
-      18,
+      29,
+      18.5,
       { maxWidth: width - 95 },
     );
   pdf

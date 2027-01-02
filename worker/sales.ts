@@ -287,7 +287,9 @@ export async function sales(tx: Tx, p: Row): Promise<Row> {
     ensure(r.status !== "Cancelled", "Retur sudah dibatalkan.");
     const note = name.parse(p.note);
     if (a === "editReturn") {
-      const account = accountId.parse(p.account || r.account);
+      const account = r.refund
+        ? accountId.parse(p.account || r.account)
+        : r.account;
       if (r.refund) {
         await tx.active("account", account);
         const payment = await tx.get("payments", r.id);
@@ -686,12 +688,27 @@ export async function sales(tx: Tx, p: Row): Promise<Row> {
     const status = z
       .enum(["Available", "Maintenance", "Archived"])
       .parse(p.target);
+    const nextCost =
+      status !== "Archived" && p.cost !== undefined && p.cost !== ""
+        ? money.parse(p.cost)
+        : undefined;
     tx.move(
       u,
       status,
       r.id,
       today(),
-      { sale: null, condition: r.condition },
+      {
+        sale: null,
+        condition: r.condition,
+        ...(nextCost !== undefined
+          ? {
+              cost: nextCost,
+              baseCost: nextCost,
+              extraCost: 0,
+              recommended: nextCost,
+            }
+          : {}),
+      },
       name.parse(p.note),
     );
     tx.put(

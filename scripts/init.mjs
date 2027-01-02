@@ -38,7 +38,7 @@ const defaults = {
 for (const [table, values] of Object.entries(defaults))
   values.forEach((name, i) =>
     sql.push(
-      `INSERT INTO ${table}(id,status,created_by,data) VALUES('${table}-${i}','Active','USR-OWNER','${JSON.stringify({ name, ...(table === "payment_methods" && i === 8 ? { delay: 1 } : {}), duration: table === "warranty_types" ? [0, 30, 365][i] : 0 }).replaceAll("'", "''")}');`,
+      `INSERT INTO ${table}(id,status,created_by,data) VALUES('${table}-${i}','Active','USR-OWNER','${JSON.stringify({ name, ...(table === "payment_methods" && i === 8 ? { delay: 0 } : {}), duration: table === "warranty_types" ? [0, 30, 365][i] : 0 }).replaceAll("'", "''")}');`,
     ),
   );
 sql.push(

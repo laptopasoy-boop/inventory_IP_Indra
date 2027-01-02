@@ -23,12 +23,14 @@ export function UnitFields({
   const setCostPart = (patch: Row) => {
     const nextBase = Number(patch.baseCost ?? baseCost) || 0;
     const nextExtra = Number(patch.extraCost ?? extraCost) || 0;
+    const nextTotal = nextBase + nextExtra;
     onChange({
       ...d,
       ...patch,
       baseCost: nextBase,
       extraCost: nextExtra,
-      cost: nextBase + nextExtra,
+      cost: nextTotal,
+      recommended: nextTotal,
     });
   };
   const choice = (k: string, title: string, required = false) => (
@@ -36,20 +38,10 @@ export function UnitFields({
       <Choose
         options={catalog.options[k]}
         value={d[k]}
-        placeholder={"Pilih " + title.toLowerCase()}
+        placeholder="— Pilih —"
         clear={!required}
         disabled={locked.includes(k)}
         onChange={(v) => set(k, v || null)}
-      />
-    </Field>
-  );
-  const amount = (k: string) => (
-    <Field title={k}>
-      <MoneyInput
-        name={k}
-        disabled={locked.includes(k)}
-        value={d[k]}
-        change={(v) => set(k, v)}
       />
     </Field>
   );
@@ -64,7 +56,7 @@ export function UnitFields({
           onChange={(v) => set("stage", v)}
         />
       </Field>
-      <Field title="IMEI · 4 digit terakhir">
+      <Field title="IMEI 1 · 4 digit terakhir">
         <input
           name="imei"
           placeholder="0000"
@@ -75,6 +67,20 @@ export function UnitFields({
           value={shortIMEI(d.imei)}
           onChange={(e) =>
             set("imei", e.target.value.replace(/\D/g, "").slice(0, 4) || null)
+          }
+        />
+      </Field>
+      <Field title="IMEI 2 · 4 digit terakhir">
+        <input
+          name="imei2"
+          placeholder="0000 (opsional)"
+          inputMode="numeric"
+          pattern="[0-9]{4}"
+          maxLength={4}
+          disabled={locked.includes("imei")}
+          value={shortIMEI(d.imei2)}
+          onChange={(e) =>
+            set("imei2", e.target.value.replace(/\D/g, "").slice(0, 4) || null)
           }
         />
       </Field>
@@ -117,7 +123,6 @@ export function UnitFields({
           change={(v) => setCostPart({ extraCost: v })}
         />
       </Field>
-      {amount("recommended")}
       <Field title="extraCostNote" full>
         <input
           name="extraCostNote"
@@ -128,9 +133,9 @@ export function UnitFields({
       </Field>
       <div className="full totalCostBar">
         <span>
-          Total Modal Barang{" "}
+          Total Modal &amp; Harga Katalog{" "}
           <small>
-            (Modal awal {rupiah(baseCost)} + Biaya tak terduga{" "}
+            (Otomatis: Modal awal {rupiah(baseCost)} + Biaya tak terduga{" "}
             {rupiah(extraCost)})
           </small>
         </span>

@@ -88,10 +88,7 @@ export const unitSchema = z
     type: id.nullish(),
     condition: id.nullish(),
     imei: imei.nullish(),
-    imei2: z
-      .string()
-      .regex(/^\d{15}$/)
-      .nullish(),
+    imei2: imei.nullish(),
     serial: z.string().trim().min(1).max(80).nullish(),
     battery: z.number().int().min(0).max(100).nullish(),
     baseCost: money.optional(),
@@ -110,13 +107,27 @@ export const unitSchema = z
     const total = baseCost + extraCost;
     if (!Number.isSafeInteger(total))
       throw new RangeError("Total modal terlalu besar.");
-    return { ...d, baseCost, extraCost, cost: total };
+    return {
+      ...d,
+      baseCost,
+      extraCost,
+      cost: total,
+      recommended: d.recommended || total,
+    };
   });
 export const metaSchema = z.object({
   name,
   phone: z.string().max(30).default(""),
   address: text,
   note: text,
+  logo: z
+    .string()
+    .max(300000)
+    .refine(
+      (v) => !v || /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v),
+      "Format logo tidak valid.",
+    )
+    .optional(),
   opening: money.optional(),
   monthlyTarget: money.optional(),
   delay: z.number().int().min(0).max(365).optional(),

@@ -49,13 +49,13 @@ export function PaymentFields({
       <Field title="Metode pembayaran">
         <Choose
           options={methods}
-          placeholder="Pilih metode"
+          placeholder="— Pilih —"
           value={row.method}
           onChange={(method) => {
             const m = methods.find((x: Row) => x.id === method);
             change({
               method,
-              delay: m.delay || 0,
+              delay: 0,
               account: m.account || row.account || "bank_accounts-0",
             });
           }}
@@ -64,7 +64,7 @@ export function PaymentFields({
       <Field title="Rekening tujuan">
         <Choose
           options={catalog.options.account}
-          placeholder="Pilih rekening"
+          placeholder="— Pilih —"
           value={row.account}
           onChange={(account) => change({ account })}
         />
@@ -96,8 +96,16 @@ export function PaymentFields({
       </Field>
       {date && (
         <small className="full cashHint">
-          Masuk ke {catalog.names[row.account] || "rekening tujuan"} pada{" "}
-          {asDate(days(date, row.delay || 0))}
+          {(row.delay || 0) === 0
+            ? "Dana langsung masuk ke " +
+              (catalog.names[row.account] || "rekening tujuan") +
+              " hari ini (" +
+              asDate(date) +
+              ")"
+            : "Masuk ke " +
+              (catalog.names[row.account] || "rekening tujuan") +
+              " pada " +
+              asDate(days(date, row.delay || 0))}
         </small>
       )}
     </div>

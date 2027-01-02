@@ -124,7 +124,6 @@ export default function Detail({
         "grade",
         "warranty",
         "accessories",
-        "imei2",
         "reservation",
         "stage",
         "previousDate",
@@ -176,7 +175,7 @@ export default function Detail({
               </Button>
             </>
           )}
-          {unit && admin && r.status !== "Sold" && (
+          {unit && op && r.status !== "Sold" && (
             <>
               {btn("editUnit", "Edit unit")}
               {r.receipt && btn("deleteUnit", "Batalkan unit", true)}
@@ -204,14 +203,14 @@ export default function Detail({
                 size="sm"
                 onClick={() => open("transfer", { units: [r.id] })}
               >
-                Transfer
+                Pindah gudang
               </Button>
               <Button size="sm" onClick={() => open("adjust", { unit: r.id })}>
-                Koreksi stok
+                Ubah status unit
               </Button>
             </>
           )}
-          {kind === "incoming" && admin && r.status === "Final" && (
+          {kind === "incoming" && op && r.status === "Final" && (
             <>
               {btn("editReceipt", "Edit penerimaan")}
               {btn("cancelIn", "Batalkan penerimaan", true)}
@@ -220,16 +219,19 @@ export default function Detail({
           {sale && <Exports kind="sales" filters={{}} invoice={r} />}
           {salesOpen && op && (
             <>
-              {admin && btn("editSale", "Edit transaksi")}
+              {btn("editSale", "Edit transaksi")}
               {r.balance > 0 && btn("payment", "Bayar cicilan")}
               {btn("return", "Retur unit")}
-              {!r.returned && admin && btn("void", "Batalkan invoice", true)}
+              {!r.returned && btn("void", "Batalkan invoice", true)}
             </>
           )}
           {kind === "counts" &&
             r.status === "Draft" &&
             op &&
-            btn("count", "Lanjutkan opname")}
+            btn("count", "Lanjutkan cek fisik")}
+          {kind === "counts" &&
+            op &&
+            btn("deleteCount", "Hapus sesi", true)}
           {kind === "adjustments" && r.status === "Pending" && admin && (
             <>
               {btn("approve", "Setujui", false, { accept: true })}
@@ -237,7 +239,7 @@ export default function Detail({
             </>
           )}
           {kind === "payments" &&
-            admin &&
+            op &&
             r.sale &&
             r.amount > 0 &&
             r.method &&
@@ -253,7 +255,7 @@ export default function Detail({
               Buka invoice
             </Button>
           )}
-          {kind === "returns" && admin && r.status !== "Cancelled" && (
+          {kind === "returns" && op && r.status !== "Cancelled" && (
             <>
               {r.direction !== "Supplier" &&
                 r.status !== "Approved" &&
@@ -263,19 +265,19 @@ export default function Detail({
                 btn("cancelReturn", "Batalkan retur", true)}
             </>
           )}
-          {kind === "claims" && admin && r.status !== "Cancelled" && (
+          {kind === "claims" && op && r.status !== "Cancelled" && (
             <>
               {btn("editClaim", "Edit klaim")}
               {btn("cancelClaim", "Batalkan klaim", true)}
             </>
           )}
           {kind === "warranties" &&
-            admin &&
+            op &&
             ["Active", "Expired"].includes(r.status) &&
             btn("editWarranty", "Edit / cabut garansi")}
           {kind === "trades" &&
             r.status === "Under Inspection" &&
-            admin &&
+            op &&
             btn("editTrade", "Edit HP lama")}
           {kind === "trades" && (
             <Button size="sm" onClick={() => go("outgoing", { q: r.sale })}>
@@ -284,12 +286,25 @@ export default function Detail({
           )}
           {kind === "trades" &&
             r.status === "Under Inspection" &&
-            admin &&
+            op &&
             btn("acceptTrade", "Inspeksi dan terima")}
           {kind === "warranties" &&
             r.status === "Active" &&
             op &&
             btn("claim", "Catat klaim")}
+          {op &&
+            r.status === "Cancelled" &&
+            [
+              "incoming",
+              "sales",
+              "outgoing",
+              "profit",
+              "payments",
+              "returns",
+              "claims",
+              "trades",
+            ].includes(kind) &&
+            btn("purgeRecord", "Hapus permanen", true)}
           {kind === "lines" && r.unit && r.difference !== 0 && op && (
             <Button
               onClick={() =>

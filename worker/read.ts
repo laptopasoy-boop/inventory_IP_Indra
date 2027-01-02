@@ -97,8 +97,28 @@ export async function list(db: D1Database, u: Row, kind: string, f: Row) {
       "coalesce(json_extract(data,'$.direction'),'Customer')=?",
       param.parse(f.direction),
     );
+  if (k === "returns" && f.archive)
+    where("status IN ('Approved','Archived','Cancelled')");
   if (k === "warranties" && f.archive)
     where("status!='Active' OR json_extract(data,'$.end')<?", today());
+  if (kind === "outgoing" && f.archive) where("status='Paid'");
+  if (kind === "outgoing" && f.cancelled)
+    where("status IN ('Cancelled','Refunded')");
+  if (
+    kind === "outgoing" &&
+    !f.archive &&
+    !f.cancelled &&
+    !f.all &&
+    !f.status &&
+    !f.due &&
+    !f.q &&
+    !f.report &&
+    !f.calendar &&
+    !f.dueBefore &&
+    !f.from &&
+    !f.to
+  )
+    where("status IN ('Unpaid','Partial')");
   if (k === "sales" && f.due)
     where(
       "status IN ('Unpaid','Partial') AND json_extract(data,'$.balance')>0",
@@ -452,8 +472,8 @@ export async function calendar(
 
 export async function financial(db: D1Database, u: Row, f: Row) {
   ensure(
-    can(u, "finance") || can(u, "reports"),
-    "Akses laporan keuangan tidak diizinkan.",
+    can(u, "finance"),
+    "Akses laporan keuangan khusus akun Master.",
     403,
   );
   const a = f.from ? z.iso.date().parse(f.from) : "0001-01-01",
@@ -469,6 +489,7 @@ export async function financial(db: D1Database, u: Row, f: Row) {
     acctMovements,
     receivablesRes,
     inventoryRes,
+    monthlyRes,
   ] = await db.batch<Row>([
     sql(
       db,
@@ -546,6 +567,22 @@ export async function financial(db: D1Database, u: Row, f: Row) {
       FROM inventory_units
       WHERE status IN ('Available','Maintenance','Transit','Under Inspection','Damaged')
       GROUP BY status`,
+    ),
+    sql(
+      db,
+      `SELECT
+        substr(business_date,1,7) AS month,
+        count(*) AS txCount,
+        coalesce(sum(json_extract(data,'$.quantity')-coalesce(json_extract(data,'$.returned'),0)),0) AS unitsSold,
+        coalesce(sum(json_extract(data,'$.cost')),0) AS totalCost,
+        coalesce(sum(json_extract(data,'$.total')),0) AS totalSales,
+        coalesce(sum(json_extract(data,'$.profit')),0) AS grossProfit
+      FROM sales
+      WHERE status!='Cancelled' AND business_date BETWEEN ? AND ?
+      GROUP BY 1
+      ORDER BY 1 DESC`,
+      a,
+      b,
     ),
   ]);
 
@@ -646,5 +683,17 @@ export async function financial(db: D1Database, u: Row, f: Row) {
       accounts,
       inventoryBreakdown: inventoryRes.results,
     },
+    monthlyProfit: monthlyRes.results.map((m: Row) => ({
+      month: m.month,
+      txCount: m.txCount || 0,
+      unitsSold: m.unitsSold || 0,
+      totalCost: m.totalCost || 0,
+      totalSales: m.totalSales || 0,
+      grossProfit: m.grossProfit || 0,
+      margin:
+        m.totalSales > 0
+          ? Math.round(((m.grossProfit || 0) / m.totalSales) * 1000) / 10
+          : 0,
+    })),
   };
 }

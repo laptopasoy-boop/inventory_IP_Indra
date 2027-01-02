@@ -270,15 +270,18 @@ function Count({ d, patch }: { d: Row; patch: (x: Row) => void }) {
 }
 const titles: Record<string, string> = {
   ...actions,
-  receive: "Penerimaan barang",
-  pickReturn: "Pilih invoice untuk retur",
+  receive: "Barang masuk (Stok baru)",
+  pickReturn: "Pilih transaksi untuk pengembalian",
   user: "Akun pengguna",
-  master: "Data master",
-  count: "Pemeriksaan stok",
-  return: "Retur penjualan",
-  adjust: "Pengajuan koreksi",
+  master: "Daftar pilihan",
+  count: "Cek fisik stok",
+  deleteCount: "Hapus sesi cek fisik stok",
+  purgeRecord: "Hapus permanen data dibatalkan",
+  return: "Pengembalian barang (Retur)",
+  adjust: "Ajukan ubah status unit",
+  transfer: "Pindah gudang / cabang",
   editSale: "Edit transaksi penjualan",
-  editReceipt: "Edit penerimaan barang",
+  editReceipt: "Edit barang masuk",
 };
 export default function Editor({
   action: a,
@@ -308,7 +311,7 @@ export default function Editor({
       checked: r.checked || [],
       units: r.units || [],
       until: today(),
-      override: r.override || ["operations", "reports"],
+      override: r.override || ["operations"],
     };
     if (
       [
@@ -319,9 +322,18 @@ export default function Editor({
         "cancelIn",
         "claim",
         "deleteUnit",
+        "deleteCount",
+        "purgeRecord",
       ].includes(a)
     )
       data.note = "";
+    if (a === "acceptReturn") {
+      data.cost = r.refund > 0 ? r.refund : r.cost;
+    }
+    if (a === "return") {
+      data.doRefund = false;
+      data.refund = 0;
+    }
     if (a === "payment")
       Object.assign(data, {
         amount: r.balance,
@@ -425,6 +437,8 @@ export default function Editor({
       "void",
       "cancelIn",
       "deleteUnit",
+      "deleteCount",
+      "purgeRecord",
       "cancelReturn",
       "cancelPayment",
       "cancelClaim",
@@ -445,13 +459,80 @@ export default function Editor({
             </>
           )}
           {a === "settings" && (
-            <Field title="Target omzet bulanan">
-              <MoneyInput
-                name="monthlyTarget"
-                value={d.monthlyTarget}
-                change={(monthlyTarget) => patch({ monthlyTarget })}
-              />
-            </Field>
+            <>
+              <Field title="Logo toko (tampil di sidebar & PDF)" full>
+                <div className="logoUploadRow">
+                  {d.logo ? (
+                    <img
+                      src={d.logo}
+                      alt="Logo toko"
+                      className="logoPreview"
+                    />
+                  ) : (
+                    <div className="logoPreview emptyLogo">Belum ada</div>
+                  )}
+                  <div className="tools">
+                    <label className="logoPickBtn">
+                      Upload logo
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        hidden
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (!f) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            const img = new Image();
+                            img.onload = () => {
+                              const size = 256;
+                              const canvas = document.createElement("canvas");
+                              canvas.width = size;
+                              canvas.height = size;
+                              const ctx = canvas.getContext("2d");
+                              if (!ctx) return;
+                              const scale = Math.min(
+                                size / img.width,
+                                size / img.height,
+                              );
+                              const w = img.width * scale;
+                              const h = img.height * scale;
+                              ctx.clearRect(0, 0, size, size);
+                              ctx.drawImage(
+                                img,
+                                (size - w) / 2,
+                                (size - h) / 2,
+                                w,
+                                h,
+                              );
+                              patch({ logo: canvas.toDataURL("image/png") });
+                            };
+                            img.src = String(reader.result || "");
+                          };
+                          reader.readAsDataURL(f);
+                        }}
+                      />
+                    </label>
+                    {d.logo && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => patch({ logo: "" })}
+                      >
+                        Hapus logo
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </Field>
+              <Field title="Target omzet bulanan">
+                <MoneyInput
+                  name="monthlyTarget"
+                  value={d.monthlyTarget}
+                  change={(monthlyTarget) => patch({ monthlyTarget })}
+                />
+              </Field>
+            </>
           )}
           {d.kind === "account" &&
             input("opening", "number", false, "Saldo awal (Rp)")}
@@ -480,13 +561,17 @@ export default function Editor({
               : "Kata sandi · minimal 12 karakter",
           )}
           {select("role", [
-            { id: "staff", name: "Staff" },
-            { id: "admin", name: "Administrator" },
+            { id: "staff", name: "Karyawan (Stok & Penjualan)" },
+            { id: "admin", name: "Master (Pemilik · Akses Penuh)" },
           ])}
           {active}
           {d.role === "staff" && (
             <div className="full stack">
-              <h3>Izin pengguna</h3>
+              <h3>Hak akses karyawan</h3>
+              <small>
+                Karyawan fokus ke stok unit, jual beli, retur, dan garansi tanpa
+                melihat total omzet atau laporan keuangan.
+              </small>
               {permits.map((p, i) => (
                 <label className="remember" key={p}>
                   <input
@@ -502,9 +587,9 @@ export default function Editor({
                   />
                   {
                     [
-                      "Input operasional",
-                      "Pusat laporan & ekspor",
-                      "Laba kotor",
+                      "Operasional (Stok, Jual Beli, Retur & Garansi)",
+                      "Unduh Laporan Stok",
+                      "Akses Keuangan & Laba (Khusus Master)",
                     ][i]
                   }
                 </label>
@@ -778,7 +863,8 @@ export default function Editor({
     case "editReturn":
       body = (
         <>
-          {select("account")}
+          {r.refund > 0 &&
+            select("account", catalog.options.account, "Rekening pengembalian")}
           {reason}
         </>
       );
@@ -826,11 +912,12 @@ export default function Editor({
       body = (
         <>
           <div className="full">
-            {r.id} · Dibayar {rupiah(r.paid)}
+            {r.id} · Sudah dibayar {rupiah(r.paid)}
           </div>
-          <Field title="Unit retur" full>
+          <Field title="Unit yang dikembalikan" full required>
             <Choose
               value={d.unit}
+              placeholder="— Pilih unit —"
               options={d.items
                 .filter((i: Row) => !i.returned)
                 .map((i: Row) => ({
@@ -842,22 +929,57 @@ export default function Editor({
                     " · " +
                     rupiah(i.net),
                 }))}
-              onChange={(unit) =>
+              onChange={(unit) => {
+                const suggested = Math.max(
+                  0,
+                  d.items.find((i: Row) => i.unit === unit).net - r.balance,
+                );
                 patch({
                   unit,
-                  refund: Math.max(
-                    0,
-                    d.items.find((i: Row) => i.unit === unit).net - r.balance,
-                  ),
-                })
-              }
+                  refund: d.doRefund ? suggested : 0,
+                });
+              }}
             />
           </Field>
-          {input("date", "date", true, "Tanggal retur")}
-          {select("account", catalog.options.account, "Dana keluar dari")}
-          {select("condition")}
-          {input("refund", "number")}
-          {reason}
+          {input("date", "date", true, "Tanggal pengembalian")}
+          <div className="full">
+            <label className="remember">
+              <input
+                type="checkbox"
+                checked={!!d.doRefund}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  const chosen = d.items.find((i: Row) => i.unit === d.unit);
+                  const suggested = chosen
+                    ? Math.max(0, chosen.net - r.balance)
+                    : 0;
+                  patch({
+                    doRefund: checked,
+                    refund: checked ? suggested : 0,
+                  });
+                }}
+              />
+              <b>Kembalikan uang ke pelanggan?</b>
+            </label>
+          </div>
+          {d.doRefund && (
+            <>
+              <Field title="Nominal uang dikembalikan (Rp)" required>
+                <MoneyInput
+                  name="refund"
+                  required
+                  value={d.refund}
+                  change={(v) => patch({ refund: v })}
+                />
+              </Field>
+              {select(
+                "account",
+                catalog.options.account,
+                "Ambil dari saldo rekening",
+              )}
+            </>
+          )}
+          {input("note", "text", true, "Alasan barang dikembalikan", true)}
         </>
       );
       break;
@@ -879,11 +1001,26 @@ export default function Editor({
           {select(
             "target",
             [
-              "Available",
-              "Maintenance",
-              { id: "Archived", name: "Simpan di arsip saja" },
+              { id: "Available", name: "Masukkan lagi ke Stok Siap Jual" },
+              { id: "Maintenance", name: "Masukkan ke Perbaikan" },
+              { id: "Archived", name: "Simpan di Arsip Saja (tidak dijual)" },
             ],
-            "Hasil inspeksi",
+            "Keputusan untuk unit ini",
+          )}
+          {d.target !== "Archived" && (
+            <Field title="Harga modal baru unit (Rp)">
+              <MoneyInput
+                name="cost"
+                value={d.cost}
+                change={(v) => patch({ cost: v })}
+              />
+            </Field>
+          )}
+          {d.target !== "Archived" && (
+            <small className="full">
+              Otomatis diisi dari nominal uang yang dikembalikan ({rupiah(r.refund || 0)}
+              ). Kamu bisa ubah agar modal stok sesuai nilai asli barang.
+            </small>
           )}
           {reason}
         </>
@@ -896,6 +1033,17 @@ export default function Editor({
           {format(catalog, "status", d.previous)} menjadi{" "}
           {format(catalog, "status", d.target)}? {d.note}
         </p>
+      );
+      break;
+    case "purgeRecord":
+      body = (
+        <>
+          <p className="full">
+            Hapus permanen <b>{r.id}</b> yang berstatus Dibatalkan dari daftar?
+            Catatan riwayat audit tetap tersimpan.
+          </p>
+          {note}
+        </>
       );
       break;
     default:
@@ -935,6 +1083,8 @@ export default function Editor({
           )
             return;
           const data: Row = { ...d, final };
+          if (a === "return" && !d.doRefund) data.refund = 0;
+          delete data.doRefund;
           if (a !== "receive" && a !== "editSale") delete data.items;
           if (a === "editSale" && (r.returned || r.status === "Refunded")) {
             delete data.items;
